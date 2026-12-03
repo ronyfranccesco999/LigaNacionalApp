@@ -3,12 +3,16 @@
  * https://docs.expo.dev/guides/color-schemes/
  */
 
-import { Colors } from '@/constants/theme';
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import type { ThemeColor } from '@/constants/theme';
+import { useThemeContext } from '../context/ThemeContext';
 
-export function useTheme() {
-  const scheme = useColorScheme();
-  const theme = scheme === 'unspecified' ? 'light' : scheme;
-
-  return Colors[theme];
+export function useTheme(): Record<ThemeColor, string> {
+  const { colors } = useThemeContext();
+  return {
+    text: colors.text,
+    background: colors.screenBackground,
+    backgroundElement: colors.surface,
+    backgroundSelected: colors.surfaceRaised,
+    textSecondary: colors.textSecondary,
+  };
 }
