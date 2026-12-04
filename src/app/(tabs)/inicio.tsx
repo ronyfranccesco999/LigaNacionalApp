@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
-import { useFocusEffect, useRouter } from 'expo-router';
 import {
   ActivityIndicator,
-  BackHandler,
   Image,
   Linking,
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -22,9 +19,6 @@ import { supabase } from '../../services/supabase';
 import { obtenerSiglasEquipo } from '../../utils/siglasEquipos';
 
 const CARD_GAP = 16;
-
-const isHistoryState = (state: unknown): state is Record<string, unknown> =>
-  typeof state === 'object' && state !== null && !Array.isArray(state);
 
 const LOGO_LIGA_URL =
   'https://fzsslrjywpwztqlflznr.supabase.co/storage/v1/object/public/escudos/hondubet.jpeg';
@@ -411,14 +405,9 @@ function ProximoPartidoCountdown() {
 }
 
 export default function InicioScreen() {
-  const router = useRouter();
   const { isDarkMode } = useThemeContext();
   const styles = useThemedStyles(baseStyles);
   const { width: screenWidth } = useWindowDimensions();
-  const [exitConfirmationVisible, setExitConfirmationVisible] = useState(false);
-  const webPopStateHandlerRef = useRef<((event: PopStateEvent) => void) | null>(null);
-  const hasPreviousWebHistoryRef = useRef(false);
-  const webGuardReinsertedRef = useRef(false);
   const cardWidth = screenWidth > 768 ? 450 : Math.max(0, screenWidth - 32);
   const cardTotalWidth = cardWidth + CARD_GAP;
   const [posts, setPosts] = useState<SocialPost[]>([]);
@@ -437,115 +426,6 @@ export default function InicioScreen() {
 
   const isInteracting = useRef(false);
   const autoplayTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  useFocusEffect(
-    useCallback(() => {
-      if (Platform.OS === 'web') {
-        const currentState = isHistoryState(window.history.state)
-          ? window.history.state
-          : {};
-        const guardAlreadyExists = currentState.ligaExitGuard === true;
-
-        if (guardAlreadyExists) {
-          hasPreviousWebHistoryRef.current =
-            currentState.ligaHadPreviousHistory === true;
-        } else {
-          hasPreviousWebHistoryRef.current = window.history.length > 1;
-          window.history.pushState(
-            {
-              ...currentState,
-              ligaExitGuard: true,
-              ligaHadPreviousHistory: hasPreviousWebHistoryRef.current,
-            },
-            '',
-            window.location.href,
-          );
-        }
-
-        const handlePopState = (_event: PopStateEvent) => {
-          const currentPath = window.location.pathname;
-          if (currentPath !== '/inicio' && currentPath !== '/') return;
-          if (router.canGoBack()) {
-            webGuardReinsertedRef.current = false;
-            return;
-          }
-
-          const poppedState = isHistoryState(window.history.state)
-            ? window.history.state
-            : {};
-          webGuardReinsertedRef.current = poppedState.ligaExitGuard !== true;
-
-          if (webGuardReinsertedRef.current) {
-            window.history.pushState(
-              {
-                ...poppedState,
-                ligaExitGuard: true,
-                ligaHadPreviousHistory: hasPreviousWebHistoryRef.current,
-              },
-              '',
-              window.location.href,
-            );
-          }
-          setExitConfirmationVisible(true);
-        };
-        webPopStateHandlerRef.current = handlePopState;
-        window.addEventListener('popstate', handlePopState);
-
-        return () => {
-          window.removeEventListener('popstate', handlePopState);
-          if (webPopStateHandlerRef.current === handlePopState) {
-            webPopStateHandlerRef.current = null;
-          }
-          webGuardReinsertedRef.current = false;
-          setExitConfirmationVisible(false);
-        };
-      }
-
-      if (Platform.OS === 'android') {
-        const subscription = BackHandler.addEventListener(
-          'hardwareBackPress',
-          () => {
-            if (router.canGoBack()) return false;
-            setExitConfirmationVisible(true);
-            return true;
-          },
-        );
-
-        return () => {
-          subscription.remove();
-          setExitConfirmationVisible(false);
-        };
-      }
-    }, [router]),
-  );
-
-  const handleExitConfirmation = () => {
-    setExitConfirmationVisible(false);
-
-    if (Platform.OS === 'web') {
-      const popStateHandler = webPopStateHandlerRef.current;
-      if (popStateHandler) {
-        window.removeEventListener('popstate', popStateHandler);
-        webPopStateHandlerRef.current = null;
-      }
-
-      if (hasPreviousWebHistoryRef.current) {
-        if (webGuardReinsertedRef.current) {
-          window.history.go(-2);
-        } else {
-          window.history.back();
-        }
-      } else {
-        window.close();
-      }
-      webGuardReinsertedRef.current = false;
-      return;
-    }
-
-    if (Platform.OS === 'android') {
-      BackHandler.exitApp();
-    }
-  };
 
   const updateActiveSlide = useCallback((slide: number) => {
     activeSlideRef.current = slide;
@@ -913,115 +793,11 @@ export default function InicioScreen() {
           </View>
         </View>
       </ScrollView>
-
-      <Modal
-        visible={exitConfirmationVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          webGuardReinsertedRef.current = false;
-          setExitConfirmationVisible(false);
-        }}
-      >
-        <View style={styles.exitModalOverlay}>
-          <View style={styles.exitModalContent}>
-            <Text style={styles.exitModalTitle}>¿Quieres salir de esta app?</Text>
-            <View style={styles.exitModalDivider} />
-            <Text style={styles.exitModalMessage}>
-              Podrás volver a abrir la aplicación cuando quieras.
-            </Text>
-            <View style={styles.exitModalActions}>
-              <TouchableOpacity
-                style={styles.exitCancelButton}
-                onPress={() => {
-                  webGuardReinsertedRef.current = false;
-                  setExitConfirmationVisible(false);
-                }}
-                accessibilityRole="button"
-              >
-                <Text style={styles.exitCancelButtonText}>Cancelar</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.exitConfirmButton}
-                onPress={handleExitConfirmation}
-                accessibilityRole="button"
-              >
-                <Text style={styles.exitConfirmButtonText}>Sí, salir</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }
 
 const baseStyles = StyleSheet.create({
-  exitModalOverlay: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    backgroundColor: 'rgba(0, 0, 0, 0.72)',
-  },
-  exitModalContent: {
-    width: '100%',
-    maxWidth: 420,
-    padding: 22,
-    borderRadius: 16,
-    backgroundColor: '#0f172a',
-    borderWidth: 1,
-    borderColor: '#1e293b',
-  },
-  exitModalTitle: {
-    color: '#ffffff',
-    fontSize: 18,
-    fontWeight: '900',
-    textAlign: 'center',
-  },
-  exitModalDivider: {
-    height: 2,
-    backgroundColor: '#f59e0b',
-    marginTop: 14,
-    marginBottom: 18,
-  },
-  exitModalMessage: {
-    color: '#e2e8f0',
-    fontSize: 16,
-    lineHeight: 23,
-    textAlign: 'center',
-  },
-  exitModalActions: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 24,
-  },
-  exitCancelButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 46,
-    borderRadius: 10,
-    backgroundColor: '#1e293b',
-  },
-  exitCancelButtonText: {
-    color: '#cbd5e1',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  exitConfirmButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 46,
-    borderRadius: 10,
-    backgroundColor: '#b91c1c',
-  },
-  exitConfirmButtonText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '800',
-  },
   safeArea: { flex: 1, backgroundColor: '#030814', paddingTop: Platform.OS === 'android' ? 32 : 8 },
   container: { paddingBottom: 40, alignItems: 'center' },
   contentWrapper: { width: '100%', maxWidth: Platform.OS === 'web' ? 1200 : 600 },
