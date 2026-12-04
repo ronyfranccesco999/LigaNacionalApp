@@ -465,6 +465,10 @@ export default function InicioScreen() {
         const handlePopState = (_event: PopStateEvent) => {
           const currentPath = window.location.pathname;
           if (currentPath !== '/inicio' && currentPath !== '/') return;
+          if (router.canGoBack()) {
+            webGuardReinsertedRef.current = false;
+            return;
+          }
 
           const poppedState = isHistoryState(window.history.state)
             ? window.history.state
@@ -921,10 +925,10 @@ export default function InicioScreen() {
       >
         <View style={styles.exitModalOverlay}>
           <View style={styles.exitModalContent}>
-            <Text style={styles.exitModalTitle}>Liga Hondubet</Text>
+            <Text style={styles.exitModalTitle}>¿Quieres salir de esta app?</Text>
             <View style={styles.exitModalDivider} />
             <Text style={styles.exitModalMessage}>
-              ¿Estás seguro que quieres salir de la app?
+              Podrás volver a abrir la aplicación cuando quieras.
             </Text>
             <View style={styles.exitModalActions}>
               <TouchableOpacity
@@ -942,7 +946,7 @@ export default function InicioScreen() {
                 onPress={handleExitConfirmation}
                 accessibilityRole="button"
               >
-                <Text style={styles.exitConfirmButtonText}>Salir</Text>
+                <Text style={styles.exitConfirmButtonText}>Sí, salir</Text>
               </TouchableOpacity>
             </View>
           </View>

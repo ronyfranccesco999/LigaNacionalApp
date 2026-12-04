@@ -10,6 +10,8 @@ export default function TabLayout() {
 
   return (
     <Tabs
+      backBehavior="history"
+      detachInactiveScreens={false}
       screenOptions={{
         headerShown: false,
         tabBarStyle: {

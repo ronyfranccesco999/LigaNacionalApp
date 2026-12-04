@@ -1,5 +1,5 @@
 import { FontAwesome5 } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -426,6 +426,11 @@ export default function EquiposScreen() {
   const handleBackFromTeam = useCallback(() => {
     if (!teamId) return false;
 
+    if ((openedFromPositions || openedFromStatistics) && router.canGoBack()) {
+      router.back();
+      return true;
+    }
+
     router.setParams({
       id: undefined,
       from: undefined,
@@ -459,10 +464,17 @@ export default function EquiposScreen() {
     teamId,
   ]);
 
-  useEffect(() => {
-    const backHandler = BackHandler.addEventListener('hardwareBackPress', handleBackFromTeam);
-    return () => backHandler.remove();
-  }, [handleBackFromTeam]);
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android') return;
+
+      const backHandler = BackHandler.addEventListener(
+        'hardwareBackPress',
+        handleBackFromTeam,
+      );
+      return () => backHandler.remove();
+    }, [handleBackFromTeam]),
+  );
 
   const obtenerEquipos = useCallback(async () => {
     try {
