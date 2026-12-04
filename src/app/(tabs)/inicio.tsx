@@ -23,6 +23,9 @@ import { obtenerSiglasEquipo } from '../../utils/siglasEquipos';
 
 const CARD_GAP = 16;
 
+const isHistoryState = (state: unknown): state is Record<string, unknown> =>
+  typeof state === 'object' && state !== null && !Array.isArray(state);
+
 const LOGO_LIGA_URL =
   'https://fzsslrjywpwztqlflznr.supabase.co/storage/v1/object/public/escudos/hondubet.jpeg';
 
@@ -415,6 +418,7 @@ export default function InicioScreen() {
   const [exitConfirmationVisible, setExitConfirmationVisible] = useState(false);
   const webPopStateHandlerRef = useRef<((event: PopStateEvent) => void) | null>(null);
   const hasPreviousWebHistoryRef = useRef(false);
+  const webGuardReinsertedRef = useRef(false);
   const cardWidth = screenWidth > 768 ? 450 : Math.max(0, screenWidth - 32);
   const cardTotalWidth = cardWidth + CARD_GAP;
   const [posts, setPosts] = useState<SocialPost[]>([]);
@@ -437,19 +441,47 @@ export default function InicioScreen() {
   useFocusEffect(
     useCallback(() => {
       if (Platform.OS === 'web') {
-        hasPreviousWebHistoryRef.current = window.history.length > 1;
-        window.history.pushState(
-          { ligaExitGuard: true },
-          '',
-          window.location.href,
-        );
+        const currentState = isHistoryState(window.history.state)
+          ? window.history.state
+          : {};
+        const guardAlreadyExists = currentState.ligaExitGuard === true;
 
-        const handlePopState = (_event: PopStateEvent) => {
+        if (guardAlreadyExists) {
+          hasPreviousWebHistoryRef.current =
+            currentState.ligaHadPreviousHistory === true;
+        } else {
+          hasPreviousWebHistoryRef.current = window.history.length > 1;
           window.history.pushState(
-            { ligaExitGuard: true },
+            {
+              ...currentState,
+              ligaExitGuard: true,
+              ligaHadPreviousHistory: hasPreviousWebHistoryRef.current,
+            },
             '',
             window.location.href,
           );
+        }
+
+        const handlePopState = (_event: PopStateEvent) => {
+          const currentPath = window.location.pathname;
+          if (currentPath !== '/inicio' && currentPath !== '/') return;
+
+          const poppedState = isHistoryState(window.history.state)
+            ? window.history.state
+            : {};
+          webGuardReinsertedRef.current = poppedState.ligaExitGuard !== true;
+
+          if (webGuardReinsertedRef.current) {
+            window.history.pushState(
+              {
+                ...poppedState,
+                ligaExitGuard: true,
+                ligaHadPreviousHistory: hasPreviousWebHistoryRef.current,
+              },
+              '',
+              window.location.href,
+            );
+          }
           setExitConfirmationVisible(true);
         };
         webPopStateHandlerRef.current = handlePopState;
@@ -460,6 +492,7 @@ export default function InicioScreen() {
           if (webPopStateHandlerRef.current === handlePopState) {
             webPopStateHandlerRef.current = null;
           }
+          webGuardReinsertedRef.current = false;
           setExitConfirmationVisible(false);
         };
       }
@@ -493,10 +526,15 @@ export default function InicioScreen() {
       }
 
       if (hasPreviousWebHistoryRef.current) {
-        window.history.back();
+        if (webGuardReinsertedRef.current) {
+          window.history.go(-2);
+        } else {
+          window.history.back();
+        }
       } else {
         window.close();
       }
+      webGuardReinsertedRef.current = false;
       return;
     }
 
@@ -876,7 +914,10 @@ export default function InicioScreen() {
         visible={exitConfirmationVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => setExitConfirmationVisible(false)}
+        onRequestClose={() => {
+          webGuardReinsertedRef.current = false;
+          setExitConfirmationVisible(false);
+        }}
       >
         <View style={styles.exitModalOverlay}>
           <View style={styles.exitModalContent}>
@@ -888,7 +929,10 @@ export default function InicioScreen() {
             <View style={styles.exitModalActions}>
               <TouchableOpacity
                 style={styles.exitCancelButton}
-                onPress={() => setExitConfirmationVisible(false)}
+                onPress={() => {
+                  webGuardReinsertedRef.current = false;
+                  setExitConfirmationVisible(false);
+                }}
                 accessibilityRole="button"
               >
                 <Text style={styles.exitCancelButtonText}>Cancelar</Text>
