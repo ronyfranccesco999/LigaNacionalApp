@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
     ActivityIndicator,
     Image,
@@ -10,6 +10,7 @@ import {
     ScrollView,
     StyleSheet,
     Text,
+    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
@@ -20,6 +21,93 @@ import { useThemeContext, useThemedStyles } from '../context/ThemeContext';
 import { supabase } from '../services/supabase';
 import { confirmUserAction, showUserMessage } from '../utils/userFeedback';
 
+const COUNTRY_CODES = [
+  { country: 'Honduras', code: '+504' },
+  { country: 'Estados Unidos / Canadá', code: '+1' },
+  { country: 'Guatemala', code: '+502' },
+  { country: 'El Salvador', code: '+503' },
+  { country: 'Nicaragua', code: '+505' },
+  { country: 'Costa Rica', code: '+506' },
+  { country: 'Panamá', code: '+507' },
+  { country: 'México', code: '+52' },
+  { country: 'Argentina', code: '+54' },
+  { country: 'Brasil', code: '+55' },
+  { country: 'Chile', code: '+56' },
+  { country: 'Colombia', code: '+57' },
+  { country: 'Perú', code: '+51' },
+  { country: 'Ecuador', code: '+593' },
+  { country: 'Reino Unido', code: '+44' },
+  { country: 'Francia', code: '+33' },
+  { country: 'Alemania', code: '+49' },
+  { country: 'España', code: '+34' },
+];
+
+function normalizeBirthDate(value: unknown): string {
+  if (typeof value !== 'string') return '';
+
+  const trimmedValue = value.trim();
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:T.*)?$/.exec(trimmedValue);
+  const localMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmedValue);
+  const year = Number(isoMatch?.[1] ?? localMatch?.[3]);
+  const month = Number(isoMatch?.[2] ?? localMatch?.[2]);
+  const day = Number(isoMatch?.[3] ?? localMatch?.[1]);
+  if (!year || !month || !day) return '';
+
+  const date = new Date(year, month - 1, day);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return '';
+  }
+
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function formatBirthDate(value: string): string {
+  const isoDate = normalizeBirthDate(value);
+  if (!isoDate) return '';
+  const [year, month, day] = isoDate.split('-');
+  return `${day}/${month}/${year}`;
+}
+
+function dateFromBirthDate(value: string): Date | null {
+  const isoDate = normalizeBirthDate(value);
+  if (!isoDate) return null;
+  const [year, month, day] = isoDate.split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function splitPhoneNumber(value: unknown): { countryCode: string; localNumber: string } {
+  if (typeof value !== 'string' || !value.trim()) {
+    return { countryCode: '+504', localNumber: '' };
+  }
+
+  const rawPhone = value.trim();
+  const digits = rawPhone.replace(/\D/g, '');
+  const matchedCountry = [...COUNTRY_CODES]
+    .sort((left, right) => right.code.length - left.code.length)
+    .find((country) => {
+      const countryDigits = country.code.slice(1);
+      return digits.startsWith(countryDigits) &&
+        (rawPhone.startsWith('+') || digits.length > countryDigits.length + 7);
+    });
+  if (matchedCountry) {
+    return {
+      countryCode: matchedCountry.code,
+      localNumber: digits.slice(matchedCountry.code.length - 1),
+    };
+  }
+
+  return { countryCode: '+504', localNumber: digits };
+}
+
+function normalizePhoneNumber(localNumber: string, countryCode: string): string | null {
+  const digits = localNumber.replace(/\D/g, '');
+  return digits ? `${countryCode}${digits}` : null;
+}
+
 export default function MiCuentaScreen() {
   const { colors, isDarkMode } = useThemeContext();
   const styles = useThemedStyles(baseStyles);
@@ -27,76 +115,61 @@ export default function MiCuentaScreen() {
   const {
     user,
     authLoading,
+    profile,
+    profileLoading,
     selectedClub,
     setSelectedClub,
     saveFavoriteClub,
+    saveUserProfile,
     equipos,
     loadingEquipos,
   } = useApp();
   const isGuest = !user;
   const userId = user?.id;
-  const userName =
+  const metadataName =
     user?.user_metadata?.full_name ||
     user?.user_metadata?.name ||
-    user?.user_metadata?.first_name ||
-    '';
+    [user?.user_metadata?.first_name, user?.user_metadata?.last_name || user?.user_metadata?.family_name]
+      .filter((name) => typeof name === 'string' && name.trim())
+      .join(' ');
+  const userName = typeof metadataName === 'string' && metadataName.trim()
+    ? metadataName
+    : user?.email?.split('@')[0] || '';
+  const authBirthDate = normalizeBirthDate(user?.user_metadata?.fecha_nacimiento);
+  const authPhone = typeof user?.user_metadata?.phone === 'string'
+    ? user.user_metadata.phone
+    : '';
+  const activeProfile = profile?.id === userId ? profile : null;
+  const profileName = activeProfile?.full_name?.trim() || userName;
+  const nameParts = profileName.trim() ? profileName.trim().split(/\s+/) : [];
+  const firstName = nameParts[0] || '';
+  const lastName = nameParts.slice(1).join(' ');
 
   const [hideSensitive, setHideSensitive] = useState(false);
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [birthDate, setBirthDate] = useState('');
+  const [birthDateOverride, setBirthDateOverride] = useState<{ userId: string; value: string } | null>(null);
+  const [phoneDraft, setPhoneDraft] = useState<{
+    userId: string;
+    countryCode: string;
+    localNumber: string;
+  } | null>(null);
+  const currentPhoneDraft = phoneDraft?.userId === userId ? phoneDraft : null;
+  const storedPhone = activeProfile ? activeProfile.phone : authPhone;
+  const parsedStoredPhone = splitPhoneNumber(storedPhone);
+  const countryCode = currentPhoneDraft?.countryCode ?? parsedStoredPhone.countryCode;
+  const phoneLocalNumber = currentPhoneDraft?.localNumber ?? parsedStoredPhone.localNumber;
+  const storedBirthDate = normalizeBirthDate(activeProfile?.fecha_nacimiento ?? authBirthDate);
+  const birthDate = birthDateOverride && birthDateOverride.userId === userId
+    ? birthDateOverride.value
+    : storedBirthDate;
   const [clubModalVisible, setClubModalVisible] = useState(false);
-  
-  // Estado para el selector de fecha nativo (Móvil)
+  const [countryCodeModalVisible, setCountryCodeModalVisible] = useState(false);
+  const [passwordModalVisible, setPasswordModalVisible] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+
   const [datePickerVisible, setDatePickerVisible] = useState(false);
-  const [dateValue, setDateValue] = useState(new Date());
-
-  // Sincronizar datos del usuario y perfil desde Supabase cuando cambia el usuario o la lista de equipos
-  useEffect(() => {
-    async function syncUserData() {
-      if (authLoading) return;
-      if (isGuest) {
-        setFirstName('');
-        setLastName('');
-        setBirthDate('');
-        return;
-      }
-
-      if (!userId) return;
-
-      const nameParts = userName.trim().split(' ');
-      setFirstName(nameParts[0] || '');
-      setLastName(nameParts.slice(1).join(' ') || '');
-      setBirthDate('');
-
-      try {
-        const { data, error } = await supabase
-          .from('profiles')
-          .select('full_name, fecha_nacimiento, favorite_club_id')
-          .eq('id', userId)
-          .maybeSingle();
-
-        if (error) throw error;
-        if (data) {
-          if (data.full_name) {
-            const parts = data.full_name.trim().split(' ');
-            setFirstName(parts[0] || '');
-            setLastName(parts.slice(1).join(' ') || '');
-          }
-          if (data.fecha_nacimiento) {
-            setBirthDate(data.fecha_nacimiento);
-          }
-        }
-      } catch (e) {
-        console.error('Error al sincronizar perfil:', e);
-        showUserMessage(
-          'No se pudo cargar el perfil',
-          'Tus datos de cuenta siguen disponibles, pero no se pudo cargar el perfil sincronizado.',
-        );
-      }
-    }
-    void syncUserData();
-  }, [authLoading, isGuest, userId, userName]);
 
   // Generar iniciales
   const getInitials = () => {
@@ -124,7 +197,8 @@ export default function MiCuentaScreen() {
       const { error } = await supabase.auth.signOut({ scope: 'local' });
       if (error) throw error;
       setSelectedClub(null);
-      setBirthDate('');
+      setBirthDateOverride(null);
+      setPhoneDraft(null);
       showUserMessage('Sesión cerrada', 'Has vuelto al modo invitado.');
     } catch (error) {
       console.error('No se pudo cerrar la sesión:', error);
@@ -158,13 +232,15 @@ export default function MiCuentaScreen() {
       if (signOutError) throw signOutError;
 
       setSelectedClub(null);
-      setBirthDate('');
+      setBirthDateOverride(null);
+      setPhoneDraft(null);
       showUserMessage('Cuenta eliminada', 'Tu cuenta se eliminó correctamente.');
     } catch (error) {
       console.error('No se pudo eliminar la cuenta:', error);
       if (accountDeleted) {
         setSelectedClub(null);
-        setBirthDate('');
+        setBirthDateOverride(null);
+        setPhoneDraft(null);
         showUserMessage(
           'Cuenta eliminada',
           'La cuenta fue eliminada, pero no se pudo confirmar el cierre de sesión local.',
@@ -181,18 +257,79 @@ export default function MiCuentaScreen() {
   // Manejar cambio de fecha desde el DateTimePicker nativo (Móvil)
   const onDateChange = (event: any, selectedDate?: Date) => {
     setDatePickerVisible(false);
-    if (event.type === 'set' && selectedDate) {
-      setDateValue(selectedDate);
-      const day = String(selectedDate.getDate()).padStart(2, '0');
-      const month = String(selectedDate.getMonth() + 1).padStart(2, '0');
-      const year = selectedDate.getFullYear();
-      setBirthDate(`${day}/${month}/${year}`);
+    if (event.type === 'set' && selectedDate && userId) {
+      setBirthDateOverride({
+        userId,
+        value: normalizeBirthDate(
+        `${selectedDate.getFullYear()}-${selectedDate.getMonth() + 1}-${selectedDate.getDate()}`,
+        ),
+      });
     }
+  };
+
+  const handleSavePassword = async () => {
+    if (!user || authLoading) {
+      showUserMessage('Inicia sesión', 'Debes iniciar sesión para cambiar tu contraseña.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      showUserMessage('Contraseña muy corta', 'La contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showUserMessage('Las contraseñas no coinciden', 'Confirma que ambas contraseñas sean iguales.');
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+
+      setPasswordModalVisible(false);
+      setNewPassword('');
+      setConfirmPassword('');
+      showUserMessage('Contraseña actualizada', 'Tu contraseña se cambió correctamente.');
+    } catch (error) {
+      console.error('No se pudo cambiar la contraseña:', error);
+      showUserMessage(
+        'No se pudo cambiar la contraseña',
+        'Verifica tu conexión e inténtalo de nuevo.',
+      );
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  const closePasswordModal = () => {
+    if (savingPassword) return;
+    setPasswordModalVisible(false);
+    setNewPassword('');
+    setConfirmPassword('');
+  };
+
+  const updatePhoneDraft = (nextCountryCode: string, localNumber: string) => {
+    if (!userId) return;
+    setPhoneDraft({ userId, countryCode: nextCountryCode, localNumber });
+  };
+
+  const handlePhoneChange = (value: string) => {
+    const digits = value.replace(/\D/g, '');
+    if (value.trim().startsWith('+')) {
+      const parsedPhone = splitPhoneNumber(value);
+      updatePhoneDraft(parsedPhone.countryCode, parsedPhone.localNumber);
+      return;
+    }
+    updatePhoneDraft(countryCode, digits);
   };
 
   const handleSaveFanProfile = async () => {
     if (authLoading) {
       showUserMessage('Un momento', 'Estamos verificando tu sesión. Inténtalo de nuevo.');
+      return;
+    }
+    if (profileLoading) {
+      showUserMessage('Un momento', 'Estamos cargando tu perfil. Inténtalo de nuevo.');
       return;
     }
     if (isGuest) {
@@ -204,30 +341,33 @@ export default function MiCuentaScreen() {
       if (shouldLogin) router.push('/login');
       return;
     }
+    if (!activeProfile) {
+      showUserMessage('Perfil no disponible', 'No se pudo cargar tu perfil. Inténtalo de nuevo más tarde.');
+      return;
+    }
 
     if (user) {
-      try {
-        const { error } = await supabase
-          .from('profiles')
-          .upsert(
-            {
-              id: user.id,
-              email: user.email,
-              full_name: `${firstName} ${lastName}`.trim() ||
-                user.user_metadata?.full_name ||
-                user.user_metadata?.name ||
-                'Usuario',
-              favorite_club_id: selectedClub ? selectedClub.id : null,
-              fecha_nacimiento: birthDate || null,
-            },
-            { onConflict: 'id' },
-          );
+      const normalizedBirthDate = normalizeBirthDate(birthDate);
+      if (birthDate && !normalizedBirthDate) {
+        showUserMessage('Fecha no válida', 'Usa una fecha real con formato DD/MM/AAAA.');
+        return;
+      }
 
-        if (error) throw error;
+      setSavingProfile(true);
+      try {
+        await saveUserProfile({
+          email: user.email ?? null,
+          full_name: `${firstName} ${lastName}`.trim() || userName || 'Usuario',
+          phone: normalizePhoneNumber(phoneLocalNumber, countryCode),
+          fecha_nacimiento: normalizedBirthDate || null,
+          favorite_club_id: selectedClub?.id ?? null,
+        });
         showUserMessage('¡Éxito!', 'Tu perfil de fan se guardó correctamente.');
       } catch (error) {
         console.error('Error al guardar perfil de fan:', error);
         showUserMessage('Error al guardar', 'No se pudo guardar tu perfil. Inténtalo de nuevo.');
+      } finally {
+        setSavingProfile(false);
       }
     }
   };
@@ -236,6 +376,10 @@ export default function MiCuentaScreen() {
   const handleOpenClubModal = () => {
     if (authLoading) {
       showUserMessage('Un momento', 'Estamos verificando tu sesión. Inténtalo de nuevo.');
+      return;
+    }
+    if (profileLoading) {
+      showUserMessage('Un momento', 'Estamos cargando tu perfil. Inténtalo de nuevo.');
       return;
     }
     if (isGuest) {
@@ -345,15 +489,35 @@ export default function MiCuentaScreen() {
             </Text>
           </View>
 
-          <View style={styles.listItem}>
+          <View style={styles.phoneListItem}>
             <View style={styles.listLeft}>
               <Ionicons name="call-outline" size={20} color={colors.textMuted} />
               <Text style={styles.label}>Teléfono Móvil</Text>
             </View>
-            <TouchableOpacity style={styles.rowRightBtn}>
-              <Text style={styles.rowBtnText}>{formatValue('Agregar')}</Text>
-              <Ionicons name="create-outline" size={16} color={colors.textMuted} />
-            </TouchableOpacity>
+            {isGuest ? (
+              <Text style={styles.value}>--</Text>
+            ) : (
+              <View style={styles.phoneInputRow}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  style={styles.countryCodeButton}
+                  onPress={() => setCountryCodeModalVisible(true)}
+                >
+                  <Text style={styles.countryCodeText}>{countryCode}</Text>
+                  <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
+                </TouchableOpacity>
+                <TextInput
+                  value={hideSensitive && phoneLocalNumber ? '••••••' : phoneLocalNumber}
+                  onChangeText={handlePhoneChange}
+                  editable={!hideSensitive && !savingProfile}
+                  placeholder="Número local"
+                  placeholderTextColor="#64748b"
+                  keyboardType="phone-pad"
+                  maxLength={18}
+                  style={styles.phoneInput}
+                />
+              </View>
+            )}
           </View>
         </View>
 
@@ -364,7 +528,7 @@ export default function MiCuentaScreen() {
             <View style={styles.listGroup}>
               <TouchableOpacity
                 style={styles.listItem}
-                onPress={() => showUserMessage('Cambiar contraseña', 'Esta opción estará disponible próximamente.')}
+                onPress={() => setPasswordModalVisible(true)}
               >
                 <View style={styles.listLeft}>
                   <Ionicons name="lock-closed-outline" size={20} color={colors.textMuted} />
@@ -405,20 +569,22 @@ export default function MiCuentaScreen() {
 
               // Manejo seguro para Web (PC)
               if (Platform.OS === 'web') {
-                const fechaIngresada = prompt('Ingresa tu fecha de nacimiento (Formato DD/MM/YYYY):', birthDate || '15/05/2004');
+                const fechaIngresada = prompt(
+                  'Ingresa tu fecha de nacimiento (Formato DD/MM/YYYY):',
+                  formatBirthDate(birthDate),
+                );
                 if (fechaIngresada !== null) {
-                  setBirthDate(fechaIngresada);
+                  const normalizedDate = normalizeBirthDate(fechaIngresada);
+                  if (!normalizedDate) {
+                    showUserMessage('Fecha no válida', 'Usa una fecha real con formato DD/MM/AAAA.');
+                    return;
+                  }
+                  if (userId) setBirthDateOverride({ userId, value: normalizedDate });
                 }
                 return;
               }
 
               // Manejo para Móvil (Expo Go / Nativo)
-              if (birthDate) {
-                const parts = birthDate.split('/');
-                if (parts.length === 3) {
-                  setDateValue(new Date(parseInt(parts[2]), parseInt(parts[1]) - 1, parseInt(parts[0])));
-                }
-              }
               setDatePickerVisible(true);
             }}
           >
@@ -427,7 +593,9 @@ export default function MiCuentaScreen() {
               <Text style={styles.label}>Fecha de Nacimiento</Text>
             </View>
             <View style={styles.rowRightBtn}>
-              <Text style={styles.value}>{isGuest ? '--' : (birthDate || 'Seleccionar...')}</Text>
+              <Text style={styles.value}>
+                {isGuest ? '--' : (formatBirthDate(birthDate) || 'Seleccionar...')}
+              </Text>
               {!isGuest && <Ionicons name="create-outline" size={16} color={colors.accentBlue} style={{ marginLeft: 6 }} />}
             </View>
           </TouchableOpacity>
@@ -455,7 +623,7 @@ export default function MiCuentaScreen() {
         {/* COMPONENTE NATIVO DEL CALENDARIO (Solo se ejecuta en dispositivos móviles) */}
         {datePickerVisible && Platform.OS !== 'web' && (
           <DateTimePicker
-            value={dateValue}
+            value={dateFromBirthDate(birthDate) ?? new Date()}
             mode="date"
             display="spinner"
             maximumDate={new Date()}
@@ -465,10 +633,15 @@ export default function MiCuentaScreen() {
 
         {/* BOTÓN GUARDAR PERFIL DE FAN */}
         <TouchableOpacity
-          style={styles.saveFanBtn}
+          style={[styles.saveFanBtn, (savingProfile || profileLoading) && styles.disabledButton]}
           onPress={handleSaveFanProfile}
+          disabled={savingProfile || profileLoading}
         >
-          <Text style={styles.saveFanBtnText}>GUARDAR PERFIL DE FAN</Text>
+          {savingProfile ? (
+            <ActivityIndicator color="#ffffff" />
+          ) : (
+            <Text style={styles.saveFanBtnText}>GUARDAR PERFIL DE FAN</Text>
+          )}
         </TouchableOpacity>
 
         {/* SECCIÓN SESIÓN */}
@@ -548,6 +721,109 @@ export default function MiCuentaScreen() {
         </View>
       </Modal>
 
+      <Modal
+        animationType="slide"
+        transparent
+        visible={countryCodeModalVisible}
+        onRequestClose={() => setCountryCodeModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalDragIndicator} />
+              <View style={styles.modalTitleRow}>
+                <Text style={styles.modalTitle}>Código de país</Text>
+                <TouchableOpacity onPress={() => setCountryCodeModalVisible(false)}>
+                  <Ionicons name="close" size={24} color={colors.text} />
+                </TouchableOpacity>
+              </View>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {COUNTRY_CODES.map((option) => (
+                <TouchableOpacity
+                  key={option.code}
+                  style={styles.countryCodeOption}
+                  onPress={() => {
+                    updatePhoneDraft(option.code, phoneLocalNumber);
+                    setCountryCodeModalVisible(false);
+                  }}
+                >
+                  <Text style={styles.countryCodeOptionText}>{option.country}</Text>
+                  <Text style={styles.countryCodeOptionValue}>{option.code}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        transparent
+        visible={passwordModalVisible}
+        onRequestClose={closePasswordModal}
+      >
+        <View style={styles.centeredModalOverlay}>
+          <View style={styles.passwordModalContent}>
+            <View style={styles.passwordModalHeader}>
+              <Text style={styles.modalTitle}>Cambiar contraseña</Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                disabled={savingPassword}
+                onPress={closePasswordModal}
+              >
+                <Ionicons name="close" size={24} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.passwordHint}>Usa al menos 8 caracteres.</Text>
+            <TextInput
+              style={styles.modalTextInput}
+              value={newPassword}
+              onChangeText={setNewPassword}
+              placeholder="Nueva contraseña"
+              placeholderTextColor="#64748b"
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="newPassword"
+              editable={!savingPassword}
+            />
+            <TextInput
+              style={styles.modalTextInput}
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              placeholder="Confirmar contraseña"
+              placeholderTextColor="#64748b"
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="newPassword"
+              editable={!savingPassword}
+            />
+            <View style={styles.passwordActions}>
+              <TouchableOpacity
+                style={styles.secondaryModalButton}
+                disabled={savingPassword}
+                onPress={closePasswordModal}
+              >
+                <Text style={styles.secondaryModalButtonText}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.primaryModalButton, savingPassword && styles.disabledButton]}
+                disabled={savingPassword}
+                onPress={() => void handleSavePassword()}
+              >
+                {savingPassword ? (
+                  <ActivityIndicator color="#ffffff" />
+                ) : (
+                  <Text style={styles.primaryModalButtonText}>Guardar</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
     </SafeAreaView>
   );
 }
@@ -611,6 +887,14 @@ const baseStyles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#1e293b',
   },
+  phoneListItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1e293b',
+  },
   listLeft: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   label: { color: '#ffffff', fontSize: 15, fontWeight: '500' },
   value: { color: '#94a3b8', fontSize: 14 },
@@ -619,6 +903,39 @@ const baseStyles = StyleSheet.create({
   clubLogoInline: { width: 20, height: 20, marginRight: 6 },
   rowRightBtn: { flexDirection: 'row', alignItems: 'center' },
   rowBtnText: { color: '#94a3b8', fontSize: 14 },
+  phoneInputRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+    marginLeft: 8,
+  },
+  countryCodeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 9,
+  },
+  countryCodeText: { color: '#ffffff', fontSize: 13, fontWeight: '600' },
+  phoneInput: {
+    flex: 1,
+    minWidth: 72,
+    maxWidth: 160,
+    color: '#ffffff',
+    fontSize: 14,
+    textAlign: 'right',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 8,
+    backgroundColor: '#0b1425',
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+  },
   fanHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -638,6 +955,7 @@ const baseStyles = StyleSheet.create({
     alignItems: 'center',
     marginVertical: 20,
   },
+  disabledButton: { opacity: 0.6 },
   saveFanBtnText: {
     color: '#ffffff',
     fontSize: 14,
@@ -660,6 +978,69 @@ const baseStyles = StyleSheet.create({
   },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.8)', justifyContent: 'flex-end' },
   modalContent: { backgroundColor: '#060d1e', borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '80%', paddingHorizontal: 16, paddingBottom: 30, borderTopWidth: 1, borderColor: '#1e293b' },
+  centeredModalOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+  },
+  passwordModalContent: {
+    width: '100%',
+    maxWidth: 460,
+    backgroundColor: '#060d1e',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    padding: 20,
+  },
+  passwordModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  passwordHint: { color: '#94a3b8', fontSize: 13, marginTop: 8, marginBottom: 4 },
+  modalTextInput: {
+    color: '#ffffff',
+    fontSize: 15,
+    backgroundColor: '#0b1425',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    marginTop: 12,
+  },
+  passwordActions: { flexDirection: 'row', gap: 10, marginTop: 20 },
+  secondaryModalButton: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#334155',
+    paddingVertical: 12,
+  },
+  secondaryModalButtonText: { color: '#cbd5e1', fontWeight: '600' },
+  primaryModalButton: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    backgroundColor: '#2563eb',
+    paddingVertical: 12,
+  },
+  primaryModalButtonText: { color: '#ffffff', fontWeight: '700' },
+  countryCodeOption: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1e293b',
+  },
+  countryCodeOptionText: { color: '#ffffff', fontSize: 15 },
+  countryCodeOptionValue: { color: '#94a3b8', fontSize: 14, fontWeight: '600' },
   modalHeader: { alignItems: 'center', paddingVertical: 10 },
   modalDragIndicator: { width: 40, height: 4, backgroundColor: '#64748b', borderRadius: 2, marginBottom: 12 },
   modalTitleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%', paddingHorizontal: 4 },
