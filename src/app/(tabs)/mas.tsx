@@ -193,7 +193,11 @@ export default function MasScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+    <SafeAreaView
+      nativeID="liga-scrollbar-mas"
+      style={styles.safeArea}
+      edges={['top', 'left', 'right']}
+    >
       <StatusBar style={isDarkMode ? 'light' : 'dark'} />
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         
