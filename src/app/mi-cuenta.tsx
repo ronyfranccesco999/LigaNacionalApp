@@ -416,7 +416,11 @@ export default function MiCuentaScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+    <SafeAreaView
+      nativeID="liga-scrollbar-mi-cuenta"
+      style={styles.safeArea}
+      edges={['top', 'left', 'right']}
+    >
       <StatusBar style={isDarkMode ? 'light' : 'dark'} />
 
       {/* HEADER SUPERIOR */}

@@ -1089,7 +1089,7 @@ export default function EquiposScreen() {
   if (teamId) {
     if (cargandoDetalle) {
       return (
-        <SafeAreaView style={styles.safeArea}>
+        <SafeAreaView nativeID="liga-scrollbar-equipos" style={styles.safeArea}>
           <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color="#f59e0b" />
@@ -1101,7 +1101,7 @@ export default function EquiposScreen() {
 
     if (errorMsg || !team) {
       return (
-        <SafeAreaView style={styles.safeArea}>
+        <SafeAreaView nativeID="liga-scrollbar-equipos" style={styles.safeArea}>
           <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
           <View style={styles.loadingContainer}>
             <Text style={styles.emptyText}>Error: {errorMsg || 'Equipo no encontrado'}</Text>
@@ -1119,7 +1119,11 @@ export default function EquiposScreen() {
     const esFavorito = selectedClub?.id === team.id;
 
     return (
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <SafeAreaView
+        nativeID="liga-scrollbar-equipos"
+        style={styles.safeArea}
+        edges={['top', 'left', 'right']}
+      >
         <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
         
         <View style={styles.teamNavigationBar}>
@@ -1595,7 +1599,7 @@ export default function EquiposScreen() {
   // VISTA 2: LISTA DE EQUIPOS
   // ==========================================
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView nativeID="liga-scrollbar-equipos" style={styles.safeArea}>
       <ExpoStatusBar style={isDarkMode ? 'light' : 'dark'} />
       <View style={styles.container}>
         <View style={styles.header}>

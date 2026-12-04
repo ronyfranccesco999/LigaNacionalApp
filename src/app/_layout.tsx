@@ -24,7 +24,13 @@ function RootNavigation() {
     ? 'liga-scrollbar-partidos'
     : pathname.endsWith('/estadisticas')
       ? 'liga-scrollbar-estadisticas'
-      : null;
+      : pathname.endsWith('/equipos')
+        ? 'liga-scrollbar-equipos'
+        : pathname.endsWith('/mi-cuenta')
+          ? 'liga-scrollbar-mi-cuenta'
+          : pathname === '/' || pathname.endsWith('/inicio')
+            ? 'liga-scrollbar-inicio'
+            : null;
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
