@@ -20,7 +20,7 @@ function RootNavigation() {
     document.documentElement.dataset.theme = isDarkMode ? 'dark' : 'light';
 
     const scrollableSelector = 'div[class*="r-overflowY"]';
-    const proximityThreshold = 48;
+    const proximityThreshold = 28;
     let activeScrollable: HTMLElement | null = null;
     let draggedScrollable: HTMLElement | null = null;
 
@@ -44,6 +44,32 @@ function RootNavigation() {
       );
     };
 
+    const isNearWindowScrollbar = (clientX: number) =>
+      window.innerWidth - clientX <= proximityThreshold;
+
+    const findScrollableAtWindowEdge = (clientY: number): HTMLElement | null => {
+      let nearestScrollable: HTMLElement | null = null;
+      let nearestDistance = Number.POSITIVE_INFINITY;
+
+      document.querySelectorAll<HTMLElement>(scrollableSelector).forEach((scrollable) => {
+        const bounds = scrollable.getBoundingClientRect();
+        const distanceFromWindowEdge = Math.abs(window.innerWidth - bounds.right);
+        const overlapsPointer =
+          clientY >= bounds.top && clientY <= bounds.bottom;
+
+        if (
+          overlapsPointer &&
+          distanceFromWindowEdge <= proximityThreshold &&
+          distanceFromWindowEdge < nearestDistance
+        ) {
+          nearestScrollable = scrollable;
+          nearestDistance = distanceFromWindowEdge;
+        }
+      });
+
+      return nearestScrollable;
+    };
+
     const setActiveScrollable = (scrollable: HTMLElement | null) => {
       if (activeScrollable === scrollable) return;
       activeScrollable?.removeAttribute('data-scrollbar-near');
@@ -52,10 +78,18 @@ function RootNavigation() {
     };
 
     const handleMouseMove = (event: MouseEvent) => {
-      const scrollable = draggedScrollable ?? findScrollable(event.target);
+      const nearWindowEdge = isNearWindowScrollbar(event.clientX);
+      const scrollableAtWindowEdge = nearWindowEdge
+        ? findScrollableAtWindowEdge(event.clientY)
+        : null;
+      const scrollable =
+        draggedScrollable ??
+        scrollableAtWindowEdge ??
+        findScrollable(event.target);
       if (
         scrollable &&
         (scrollable === draggedScrollable ||
+          scrollable === scrollableAtWindowEdge ||
           isNearScrollbar(scrollable, event.clientX, event.clientY))
       ) {
         setActiveScrollable(scrollable);
@@ -65,18 +99,34 @@ function RootNavigation() {
     };
 
     const handleMouseDown = (event: MouseEvent) => {
-      const scrollable = findScrollable(event.target);
-      if (scrollable && isNearScrollbar(scrollable, event.clientX, event.clientY)) {
+      const scrollableAtWindowEdge = isNearWindowScrollbar(event.clientX)
+        ? findScrollableAtWindowEdge(event.clientY)
+        : null;
+      const scrollable =
+        scrollableAtWindowEdge ?? findScrollable(event.target);
+      if (
+        scrollable &&
+        (scrollable === scrollableAtWindowEdge ||
+          isNearScrollbar(scrollable, event.clientX, event.clientY))
+      ) {
         draggedScrollable = scrollable;
         setActiveScrollable(scrollable);
       }
     };
 
     const handleMouseUp = (event: MouseEvent) => {
-      const scrollable = findScrollable(event.target) ?? draggedScrollable;
+      const scrollableAtWindowEdge = isNearWindowScrollbar(event.clientX)
+        ? findScrollableAtWindowEdge(event.clientY)
+        : null;
+      const scrollable =
+        draggedScrollable ??
+        scrollableAtWindowEdge ??
+        findScrollable(event.target);
       draggedScrollable = null;
       setActiveScrollable(
-        scrollable && isNearScrollbar(scrollable, event.clientX, event.clientY)
+        scrollable &&
+          (scrollable === scrollableAtWindowEdge ||
+            isNearScrollbar(scrollable, event.clientX, event.clientY))
           ? scrollable
           : null,
       );
