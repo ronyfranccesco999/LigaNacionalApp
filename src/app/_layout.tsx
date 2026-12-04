@@ -19,10 +19,59 @@ function RootNavigation() {
 
     document.documentElement.dataset.theme = isDarkMode ? 'dark' : 'light';
 
-    const scrollableSelector = 'div[class*="r-overflowY"]';
     const proximityThreshold = 28;
+    const scrollableAttribute = 'data-liga-scrollable';
+    const scrollableSelector = `[${scrollableAttribute}="true"]`;
+    const scrollableElements = new Set<HTMLElement>();
     let activeScrollable: HTMLElement | null = null;
     let draggedScrollable: HTMLElement | null = null;
+    let scanFrame: number | null = null;
+
+    const setActiveScrollable = (scrollable: HTMLElement | null) => {
+      if (activeScrollable === scrollable) return;
+      activeScrollable?.removeAttribute('data-scrollbar-near');
+      activeScrollable = scrollable;
+      activeScrollable?.setAttribute('data-scrollbar-near', 'true');
+    };
+
+    const scanScrollableElements = () => {
+      document.querySelectorAll<HTMLElement>('div').forEach((element) => {
+        const overflowY = window.getComputedStyle(element).overflowY;
+        if (overflowY === 'auto' || overflowY === 'scroll') {
+          scrollableElements.add(element);
+          if (!element.hasAttribute(scrollableAttribute)) {
+            element.setAttribute(scrollableAttribute, 'true');
+          }
+        } else if (scrollableElements.delete(element)) {
+          element.removeAttribute(scrollableAttribute);
+          if (activeScrollable === element) setActiveScrollable(null);
+        }
+      });
+
+      scrollableElements.forEach((element) => {
+        if (element.isConnected) return;
+        scrollableElements.delete(element);
+        if (activeScrollable === element) activeScrollable = null;
+        if (draggedScrollable === element) draggedScrollable = null;
+      });
+    };
+
+    const scheduleScrollableScan = () => {
+      if (scanFrame !== null) return;
+      scanFrame = window.requestAnimationFrame(() => {
+        scanFrame = null;
+        scanScrollableElements();
+      });
+    };
+
+    scanScrollableElements();
+    const scrollableObserver = new MutationObserver(scheduleScrollableScan);
+    scrollableObserver.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['class'],
+    });
 
     const findScrollable = (target: EventTarget | null): HTMLElement | null => {
       if (!(target instanceof Element)) return null;
@@ -51,7 +100,7 @@ function RootNavigation() {
       let nearestScrollable: HTMLElement | null = null;
       let nearestDistance = Number.POSITIVE_INFINITY;
 
-      document.querySelectorAll<HTMLElement>(scrollableSelector).forEach((scrollable) => {
+      scrollableElements.forEach((scrollable) => {
         const bounds = scrollable.getBoundingClientRect();
         const distanceFromWindowEdge = Math.abs(window.innerWidth - bounds.right);
         const overlapsPointer =
@@ -68,13 +117,6 @@ function RootNavigation() {
       });
 
       return nearestScrollable;
-    };
-
-    const setActiveScrollable = (scrollable: HTMLElement | null) => {
-      if (activeScrollable === scrollable) return;
-      activeScrollable?.removeAttribute('data-scrollbar-near');
-      activeScrollable = scrollable;
-      activeScrollable?.setAttribute('data-scrollbar-near', 'true');
     };
 
     const handleMouseMove = (event: MouseEvent) => {
@@ -144,12 +186,17 @@ function RootNavigation() {
     window.addEventListener('blur', clearActiveScrollable);
 
     return () => {
+      scrollableObserver.disconnect();
+      if (scanFrame !== null) window.cancelAnimationFrame(scanFrame);
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mousedown', handleMouseDown);
       document.removeEventListener('mouseup', handleMouseUp);
       document.removeEventListener('mouseleave', clearActiveScrollable);
       window.removeEventListener('blur', clearActiveScrollable);
       activeScrollable?.removeAttribute('data-scrollbar-near');
+      scrollableElements.forEach((element) => {
+        element.removeAttribute(scrollableAttribute);
+      });
     };
   }, [isDarkMode]);
 
