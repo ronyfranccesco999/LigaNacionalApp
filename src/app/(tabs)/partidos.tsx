@@ -1027,7 +1027,11 @@ export default function PartidosScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+    <SafeAreaView
+      nativeID="liga-scrollbar-partidos"
+      style={styles.safeArea}
+      edges={['top', 'left', 'right']}
+    >
       <StatusBar style={isDarkMode ? 'light' : 'dark'} />
 
       <ScrollView

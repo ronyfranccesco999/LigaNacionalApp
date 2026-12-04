@@ -567,7 +567,11 @@ export default function EstadisticasScreen() {
   ]);
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+    <SafeAreaView
+      nativeID="liga-scrollbar-estadisticas"
+      style={styles.safeArea}
+      edges={['top', 'left', 'right']}
+    >
       <StatusBar style={isDarkMode ? 'light' : 'dark'} />
 
       {vistaDetalleCategoria ? (

@@ -1,6 +1,12 @@
 import '@/global.css';
 
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import {
+  DarkTheme,
+  DefaultTheme,
+  Stack,
+  ThemeProvider,
+  usePathname,
+} from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
@@ -13,11 +19,18 @@ SplashScreen.preventAutoHideAsync();
 
 function RootNavigation() {
   const { isDarkMode } = useThemeContext();
+  const pathname = usePathname();
+  const scrollableScopeId = pathname.endsWith('/partidos')
+    ? 'liga-scrollbar-partidos'
+    : pathname.endsWith('/estadisticas')
+      ? 'liga-scrollbar-estadisticas'
+      : null;
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
 
     document.documentElement.dataset.theme = isDarkMode ? 'dark' : 'light';
+    if (!scrollableScopeId) return;
 
     const proximityThreshold = 28;
     const scrollableAttribute = 'data-liga-scrollable';
@@ -35,24 +48,33 @@ function RootNavigation() {
     };
 
     const scanScrollableElements = () => {
-      document.querySelectorAll<HTMLElement>('div').forEach((element) => {
+      const scope = document.getElementById(scrollableScopeId);
+      if (!scope) return;
+
+      scrollableElements.forEach((element) => {
+        const overflowY = window.getComputedStyle(element).overflowY;
+        if (
+          element.isConnected &&
+          scope.contains(element) &&
+          (overflowY === 'auto' || overflowY === 'scroll')
+        ) {
+          return;
+        }
+
+        scrollableElements.delete(element);
+        element.removeAttribute(scrollableAttribute);
+        if (activeScrollable === element) setActiveScrollable(null);
+        if (draggedScrollable === element) draggedScrollable = null;
+      });
+
+      scope.querySelectorAll<HTMLElement>('div').forEach((element) => {
         const overflowY = window.getComputedStyle(element).overflowY;
         if (overflowY === 'auto' || overflowY === 'scroll') {
           scrollableElements.add(element);
           if (!element.hasAttribute(scrollableAttribute)) {
             element.setAttribute(scrollableAttribute, 'true');
           }
-        } else if (scrollableElements.delete(element)) {
-          element.removeAttribute(scrollableAttribute);
-          if (activeScrollable === element) setActiveScrollable(null);
         }
-      });
-
-      scrollableElements.forEach((element) => {
-        if (element.isConnected) return;
-        scrollableElements.delete(element);
-        if (activeScrollable === element) activeScrollable = null;
-        if (draggedScrollable === element) draggedScrollable = null;
       });
     };
 
@@ -198,7 +220,7 @@ function RootNavigation() {
         element.removeAttribute(scrollableAttribute);
       });
     };
-  }, [isDarkMode]);
+  }, [isDarkMode, scrollableScopeId]);
 
   return (
     <ThemeProvider value={isDarkMode ? DarkTheme : DefaultTheme}>
