@@ -137,6 +137,7 @@ interface SerieBracket {
   globalMejor: number | null;
   globalPeor: number | null;
   ganador: EquipoBracket | null;
+  mensajeAvance: string | null;
 }
 
 interface ResultadoBracket {
@@ -741,12 +742,36 @@ const crearSerieBracket = (
   equipoMejor: EquipoBracket,
   equipoPeor: EquipoBracket,
   partidos: PartidoTorneo[],
-): SerieBracket => ({
-  id: `${fase}-${equipoMejor.equipo_id ?? equipoMejor.distintivo}-${equipoPeor.equipo_id ?? equipoPeor.distintivo}`,
-  equipoMejor,
-  equipoPeor,
-  ...calcularResultadoSerie(fase, equipoMejor, equipoPeor, partidos),
-});
+): SerieBracket => {
+  const resultado = calcularResultadoSerie(
+    fase,
+    equipoMejor,
+    equipoPeor,
+    partidos,
+  );
+  const mensajeAvance =
+    resultado.ganador &&
+    resultado.globalMejor !== null &&
+    resultado.globalPeor !== null
+      ? resultado.globalMejor === resultado.globalPeor
+        ? fase === 'FINAL'
+          ? null
+          : 'Clasificado · Mejor posición'
+        : `${fase === 'FINAL' ? 'Campeón' : 'Clasificado'} · Global ${
+            resultado.ganador.equipo_id === equipoMejor.equipo_id
+              ? `${resultado.globalMejor}-${resultado.globalPeor}`
+              : `${resultado.globalPeor}-${resultado.globalMejor}`
+          }`
+      : null;
+
+  return {
+    id: `${fase}-${equipoMejor.equipo_id ?? equipoMejor.distintivo}-${equipoPeor.equipo_id ?? equipoPeor.distintivo}`,
+    equipoMejor,
+    equipoPeor,
+    ...resultado,
+    mensajeAvance,
+  };
+};
 
 const calcularBracketEnVivo = (
   tabla: TablaPosicionesRow[],
@@ -989,41 +1014,59 @@ export default function PartidosScreen() {
       key={serie.id}
       style={esFinal ? styles.matchNodeCardFinal : styles.matchNodeCard}
     >
-      {[serie.equipoMejor, serie.equipoPeor].map((equipo, index) => (
-        <View key={equipo.distintivo + equipo.nombre} style={styles.nodeTeamRow}>
-          <View style={styles.nodeTeamInfo}>
-            <Text
-              style={esFinal ? styles.nodePosBadgeFinal : styles.nodePosBadge}
-              numberOfLines={1}
-            >
-              {equipo.distintivo}
-            </Text>
-            <Image
-              source={{ uri: equipo.escudo_url }}
-              style={styles.nodeEscudoGrande}
-              resizeMode="contain"
-            />
-            <Text
-              style={
-                esFinal
-                  ? styles.nodeTeamNameFinalGrande
-                  : styles.nodeTeamNameGrande
-              }
-              numberOfLines={1}
-              ellipsizeMode="tail"
-            >
-              {equipo.nombre}
-            </Text>
-          </View>
-          <Text
+      {[serie.equipoMejor, serie.equipoPeor].map((equipo, index) => {
+        const clasificado =
+          serie.ganador !== null &&
+          serie.ganador.equipo_id === equipo.equipo_id;
+
+        return (
+          <View
+            key={equipo.distintivo + equipo.nombre}
             style={
-              esFinal ? styles.nodeScoreFinalGrande : styles.nodeScoreGrande
+              clasificado ? styles.nodeTeamAdvancingContainer : undefined
             }
           >
-            {(index === 0 ? serie.globalMejor : serie.globalPeor) ?? '-'}
-          </Text>
-        </View>
-      ))}
+            <View style={styles.nodeTeamRow}>
+              <View style={styles.nodeTeamInfo}>
+                <Text
+                  style={esFinal ? styles.nodePosBadgeFinal : styles.nodePosBadge}
+                  numberOfLines={1}
+                >
+                  {equipo.distintivo}
+                </Text>
+                <Image
+                  source={{ uri: equipo.escudo_url }}
+                  style={styles.nodeEscudoGrande}
+                  resizeMode="contain"
+                />
+                <Text
+                  style={
+                    esFinal
+                      ? styles.nodeTeamNameFinalGrande
+                      : styles.nodeTeamNameGrande
+                  }
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  {equipo.nombre}
+                </Text>
+              </View>
+              <Text
+                style={
+                  esFinal ? styles.nodeScoreFinalGrande : styles.nodeScoreGrande
+                }
+              >
+                {(index === 0 ? serie.globalMejor : serie.globalPeor) ?? '-'}
+              </Text>
+            </View>
+            {clasificado && serie.mensajeAvance && (
+              <Text style={styles.nodeAdvanceMessage}>
+                {serie.mensajeAvance}
+              </Text>
+            )}
+          </View>
+        );
+      })}
       <View style={esFinal ? styles.nodeDividerFinal : styles.nodeDivider} />
     </View>
   );
@@ -1592,6 +1635,21 @@ const baseStyles = StyleSheet.create({
   },
   nodeTeamRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
   nodeTeamInfo: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, marginRight: 10 },
+  nodeTeamAdvancingContainer: {
+    backgroundColor: '#123126',
+    borderWidth: 1,
+    borderColor: '#246b4a',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    marginVertical: 3,
+  },
+  nodeAdvanceMessage: {
+    color: '#86efac',
+    fontSize: 12,
+    fontWeight: 'bold',
+    paddingHorizontal: 8,
+    paddingBottom: 8,
+  },
   
   // Insignia o número de posición al lado del escudo en el bracket
   nodePosBadge: {
