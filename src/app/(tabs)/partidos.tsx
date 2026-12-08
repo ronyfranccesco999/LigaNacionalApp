@@ -690,19 +690,22 @@ const calcularResultadoSerie = (
     const hayGolesDisputados =
       (golesLocal ?? 0) > 0 || (golesVisitante ?? 0) > 0;
     if (!partidoEnCursoOFinalizado && !hayGolesDisputados) return;
+    if (golesLocal === null || golesVisitante === null) return;
 
     if (Number(partido.equipo_local_id) === equipoMejor.equipo_id) {
-      golesMejor += golesLocal ?? 0;
-      golesPeor += golesVisitante ?? 0;
+      golesMejor += golesLocal;
+      golesPeor += golesVisitante;
     } else {
-      golesMejor += golesVisitante ?? 0;
-      golesPeor += golesLocal ?? 0;
+      golesMejor += golesVisitante;
+      golesPeor += golesLocal;
     }
     partidosConMarcador += 1;
   });
 
   const piernas = new Set(
-    partidosSerie.map(obtenerPiernaEliminatoria).filter(Boolean),
+    partidosSerie
+      .map((partido) => obtenerPiernaCalendario(partido, partidos))
+      .filter(Boolean),
   );
   const serieCompleta =
     partidosSerie.length === 2 &&
