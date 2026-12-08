@@ -279,45 +279,38 @@ const obtenerJornadaInicial = (
   jornadas: JornadaTorneo[],
   ahora: Date,
 ): string => {
-  const hayRepechajeIda = partidos.some(
-    (partido) =>
-      obtenerFaseEliminatoria(partido) === 'REPECHAJE' &&
-      obtenerPiernaCalendario(partido, partidos) === 'IDA',
-  );
-  if (hayRepechajeIda) return 'Repechaje Ida';
-
-  const partidosConInstante = partidos.map((partido) => ({
+  const partesHoy = formatoPartesFechaHonduras.formatToParts(ahora);
+  const hoy = [
+    partesHoy.find((parte) => parte.type === 'year')?.value,
+    partesHoy.find((parte) => parte.type === 'month')?.value,
+    partesHoy.find((parte) => parte.type === 'day')?.value,
+  ].join('-');
+  const partidosConFecha = partidos.map((partido) => ({
     partido,
-    instante: obtenerInstantePartido(partido.fecha_partido),
+    fecha: obtenerFechaPartidoLocal(partido.fecha_partido)?.clave,
   }));
-  const proximoPartido = partidosConInstante
-    .filter(({ partido, instante }) => {
+  const proximoPartido = partidosConFecha
+    .filter(({ partido, fecha }) => {
       const estado = normalizarEtiqueta(partido.estado);
       return (
-        instante !== null &&
-        instante >= ahora &&
+        fecha !== undefined &&
+        fecha >= hoy &&
         (estado === 'EN JUEGO' || estado === 'PROGRAMADO')
       );
     })
     .sort(
       (a, b) =>
-        a.instante!.getTime() - b.instante!.getTime() ||
-        a.partido.id - b.partido.id,
+        a.fecha!.localeCompare(b.fecha!) || a.partido.id - b.partido.id,
     )[0]?.partido;
 
   const partidoElegido =
     proximoPartido ??
-    partidosConInstante
-      .filter(
-        ({ partido, instante }) =>
-          (instante !== null && instante <= ahora) ||
-          normalizarEtiqueta(partido.estado) === 'FINALIZADO',
-      )
-      .sort((a, b) => {
-        const instanteA = a.instante?.getTime() ?? Number.NEGATIVE_INFINITY;
-        const instanteB = b.instante?.getTime() ?? Number.NEGATIVE_INFINITY;
-        return instanteB - instanteA || b.partido.id - a.partido.id;
-      })[0]?.partido;
+    partidosConFecha
+      .filter(({ fecha }) => fecha !== undefined)
+      .sort(
+        (a, b) =>
+          b.fecha!.localeCompare(a.fecha!) || b.partido.id - a.partido.id,
+      )[0]?.partido;
 
   if (partidoElegido) {
     const etiquetaFase = obtenerEtiquetaFaseEliminatoria(
@@ -328,17 +321,17 @@ const obtenerJornadaInicial = (
     return `JORNADA ${partidoElegido.jornadas.numero_jornada}`;
   }
 
-  const numeroPrimeraJornada = [...jornadas]
+  const numeroUltimaJornada = [...jornadas]
     .map((jornada) => jornada.numero_jornada)
     .filter((numero) => Number.isInteger(numero) && numero > 0)
-    .sort((a, b) => a - b)[0];
-  if (numeroPrimeraJornada) return `JORNADA ${numeroPrimeraJornada}`;
+    .sort((a, b) => b - a)[0];
+  if (numeroUltimaJornada) return `JORNADA ${numeroUltimaJornada}`;
 
-  const numeroPrimeraJornadaConPartidos = partidos
+  const numeroUltimaJornadaConPartidos = partidos
     .map((partido) => partido.jornadas.numero_jornada)
     .filter((numero) => Number.isInteger(numero) && numero > 0)
-    .sort((a, b) => a - b)[0];
-  return `JORNADA ${numeroPrimeraJornadaConPartidos ?? 1}`;
+    .sort((a, b) => b - a)[0];
+  return `JORNADA ${numeroUltimaJornadaConPartidos ?? 1}`;
 };
 
 const esJornadaClasificatoria = (tipoFase: string | null | undefined) =>
@@ -721,11 +714,20 @@ const calcularResultadoSerie = (
       ),
     );
   const ganador =
-    serieCompleta && golesMejor !== golesPeor
-      ? golesMejor > golesPeor
+    !serieCompleta
+      ? null
+      : golesMejor > golesPeor
         ? equipoMejor
-        : equipoPeor
-      : null;
+        : golesMejor < golesPeor
+          ? equipoPeor
+          : (fase === 'REPECHAJE' || fase === 'SEMIFINAL') &&
+              equipoMejor.posicion !== null &&
+              equipoPeor.posicion !== null &&
+              equipoMejor.posicion !== equipoPeor.posicion
+            ? equipoMejor.posicion < equipoPeor.posicion
+              ? equipoMejor
+              : equipoPeor
+            : null;
 
   return {
     globalMejor: partidosConMarcador > 0 ? golesMejor : null,
