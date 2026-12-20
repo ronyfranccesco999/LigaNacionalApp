@@ -27,18 +27,16 @@ import { FotoJugador } from '../../components/FotoJugador';
 import { useApp } from '../../context/AppContext';
 import { useThemeContext, useThemedStyles } from '../../context/ThemeContext';
 import {
-  calcularMetricasEquipos,
-  calcularResultadosEquipo,
-  type PartidoEstadistica,
-} from '../../services/metricasEquipos';
-import {
   CATEGORIAS_TOP_JUGADORES,
+  obtenerPuestosCompetitivos,
   obtenerTopDiezJugadoresPorCategoria,
   type CategoriaTopJugadorId,
-  type JugadorEstadisticaRanking,
 } from '../../services/rankingJugadores';
+import {
+  getEstadisticasEquipo,
+  type HistorialPartidoEquipo,
+} from '../../services/estadisticasService';
 import { supabase } from '../../services/supabase';
-import { obtenerTablaPosicionesFaseRegular } from '../../services/tablaPosiciones';
 import { obtenerSiglasEquipo } from '../../utils/siglasEquipos';
 import { confirmUserAction, showUserMessage } from '../../utils/userFeedback';
 
@@ -69,35 +67,8 @@ interface SeccionPlantilla {
   jugadores: JugadorPlantilla[];
 }
 
-interface FilaEstadisticaJugadorTop {
-  id: number;
-  jugador_id: number;
-  equipo_id: number;
-  goles: number | string | null;
-  asistencias: number | string | null;
-  generadores: number | string | null;
-  porterias_cero: number | string | null;
-  minutos_jugados: number | string | null;
-  tarjetas_amarillas: number | string | null;
-  tarjetas_rojas: number | string | null;
-  jugadores:
-    | {
-        id: number;
-        nombre: string | null;
-        foto_url: string | null;
-        equipo_id: number | null;
-      }
-    | {
-        id: number;
-        nombre: string | null;
-        foto_url: string | null;
-        equipo_id: number | null;
-      }[]
-    | null;
-}
-
 interface CategoriaTopJugadorEquipo {
-  id: CategoriaTopJugadorId;
+  id: CategoriaTopJugadorId | 'tarjetas_amarillas' | 'tarjetas_rojas';
   titulo: string;
   unidad: string;
   puesto: number;
@@ -118,6 +89,16 @@ const POSICIONES_PLANTILLA: PosicionPlantilla[] = [
   'MEDIOCAMPISTAS',
   'DELANTEROS',
   'OTROS',
+];
+
+const CATEGORIAS_TARJETAS_JUGADOR = [
+  { id: 'tarjetas_amarillas', titulo: 'TARJETAS AMARILLAS', unidad: 'AMARILLAS' },
+  { id: 'tarjetas_rojas', titulo: 'TARJETAS ROJAS', unidad: 'ROJAS' },
+] as const;
+
+const CATEGORIAS_LIDERES_EQUIPO = [
+  ...CATEGORIAS_TOP_JUGADORES,
+  ...CATEGORIAS_TARJETAS_JUGADOR,
 ];
 
 const normalizarPosicionPlantilla = (posicion: string | null): PosicionPlantilla => {
@@ -183,34 +164,25 @@ interface PartidoCalendario {
   visitante: EquipoPartido | EquipoPartido[] | null;
 }
 
-interface FilaEstadisticaEquipo {
-  disparos_porteria: number | string | null;
-  tarjetas_amarillas: number | string | null;
-  tarjetas_rojas: number | string | null;
-  equipos: EquipoPartido | EquipoPartido[] | null;
-}
-
-interface PartidoEstadisticaTorneo extends PartidoEstadistica {
-  id: number;
-  jornada_id: number | null;
-  fecha_partido: string | null;
-  jornadas:
-    | { numero_jornada: number; tipo_fase: string | null }
-    | { numero_jornada: number; tipo_fase: string | null }[]
-    | null;
-}
-
 interface EstadisticasEquipoPerfil {
   goles: number;
   amarillas: number;
   rojas: number;
+  remates: number;
   disparosPorteria: number;
+  tirosEsquina: number;
+  faltas: number;
+  fuerasDeJuego: number;
   promedioGoles: number;
   promedioAmarillas: number;
   promedioRojas: number;
+  promedioRemates: number;
   promedioDisparosPorteria: number;
-  posicion: number;
-  puntos: number;
+  promedioTirosEsquina: number;
+  promedioFaltas: number;
+  promedioFuerasDeJuego: number;
+  posicion: number | null;
+  puntos: number | null;
   jugados: number;
   ganados: number;
   empatados: number;
@@ -218,14 +190,9 @@ interface EstadisticasEquipoPerfil {
   golesEnContra: number;
   diferenciaGoles: number;
   vallasInvictas: number;
-  puestoGoles: number;
+  puestoGoles: number | null;
   racha: ('G' | 'E' | 'P')[];
 }
-
-const leerNumero = (valor: number | string | null | undefined): number => {
-  const numero = Number(valor ?? 0);
-  return Number.isFinite(numero) ? numero : 0;
-};
 
 const obtenerRelacion = <T,>(relacion: T | T[] | null): T | null =>
   Array.isArray(relacion) ? relacion[0] ?? null : relacion;
@@ -399,12 +366,14 @@ export default function EquiposScreen() {
     useState<EstadisticasEquipoPerfil | null>(null);
   const [cargandoEstadisticasPerfil, setCargandoEstadisticasPerfil] = useState(false);
   const [errorEstadisticasPerfil, setErrorEstadisticasPerfil] = useState<string | null>(null);
+  const [historialEstadisticas, setHistorialEstadisticas] =
+    useState<HistorialPartidoEquipo[]>([]);
   const [jugadoresLideres, setJugadoresLideres] = useState<JugadorLiderEquipo[]>([]);
   const [cargandoJugadoresLideres, setCargandoJugadoresLideres] = useState(false);
   const [errorJugadoresLideres, setErrorJugadoresLideres] = useState<string | null>(null);
   const jugadoresLideresPorCategoria = useMemo(
     () =>
-      CATEGORIAS_TOP_JUGADORES.flatMap((categoria) => {
+      CATEGORIAS_LIDERES_EQUIPO.flatMap((categoria) => {
         const jugadores = jugadoresLideres
           .flatMap((jugador) => {
             const estadistica = jugador.categorias.find(
@@ -586,49 +555,171 @@ export default function EquiposScreen() {
     });
   }, [teamId, fetchTeamDetails, obtenerEquipos]);
 
-  useEffect(() => {
-    if (!teamId || teamId === 'undefined' || teamId === 'null') return;
+  useFocusEffect(
+    useCallback(() => {
+      if (!teamId || teamId === 'undefined' || teamId === 'null') return;
 
-    let active = true;
-    const cargarResumenPartidos = async () => {
-      setResumenPartidosEquipo({ ganados: 0, empatados: 0, perdidos: 0 });
+      let active = true;
+      const idEquipo = Number(teamId);
+      setCargandoEstadisticasPerfil(true);
+      setCargandoJugadoresLideres(true);
+      setErrorEstadisticasPerfil(null);
+      setErrorJugadoresLideres(null);
       setErrorResumenPartidos(null);
 
-      try {
-        const { data, error } = await supabase
-          .from('partidos')
-          .select(`
-            equipo_local_id,
-            equipo_visitante_id,
-            goles_local,
-            goles_visitante,
-            estado,
-            tipo_enfrentamiento,
-            jornadas!inner(numero_jornada, tipo_fase, torneo_id)
-          `)
-          .or(
-            `equipo_local_id.eq.${Number(teamId)},equipo_visitante_id.eq.${Number(teamId)}`,
-          )
-          .eq('jornadas.torneo_id', TORNEO_ID)
-          .eq('estado', 'FINALIZADO');
+      const cargarEstadisticasEquipo = async () => {
+        try {
+          const detalle = await getEstadisticasEquipo(idEquipo, TORNEO_ID);
+          if (!active) return;
 
-        if (error) throw new Error(error.message);
-        if (!active) return;
-        setResumenPartidosEquipo(
-          calcularResultadosEquipo((data ?? []) as PartidoEstadistica[], Number(teamId)),
-        );
-      } catch (error) {
-        if (!active) return;
-        console.error('Error al cargar resultados del equipo:', error);
-        setErrorResumenPartidos('No se pudieron cargar los resultados del equipo.');
-      }
-    };
+          setHistorialEstadisticas(detalle.historial);
+          setResumenPartidosEquipo({
+            ganados: detalle.estadisticas?.ganados ?? 0,
+            empatados: detalle.estadisticas?.empatados ?? 0,
+            perdidos: detalle.estadisticas?.perdidos ?? 0,
+          });
 
-    void cargarResumenPartidos();
-    return () => {
-      active = false;
-    };
-  }, [teamId]);
+          if (detalle.estadisticas) {
+            const estadisticas = detalle.estadisticas;
+            const partidosJugados = estadisticas.partidos_jugados;
+            const promedio = (total: number) =>
+              partidosJugados > 0 ? total / partidosJugados : 0;
+            setEstadisticasPerfil({
+              goles: estadisticas.goles,
+              amarillas: estadisticas.tarjetas_amarillas,
+              rojas: estadisticas.tarjetas_rojas,
+              remates: estadisticas.remates,
+              disparosPorteria: estadisticas.remates_a_puerta,
+              tirosEsquina: estadisticas.tiros_esquina,
+              faltas: estadisticas.faltas,
+              fuerasDeJuego: estadisticas.fueras_de_juego,
+              promedioGoles: promedio(estadisticas.goles),
+              promedioAmarillas: promedio(estadisticas.tarjetas_amarillas),
+              promedioRojas: promedio(estadisticas.tarjetas_rojas),
+              promedioRemates: promedio(estadisticas.remates),
+              promedioDisparosPorteria: promedio(
+                estadisticas.remates_a_puerta,
+              ),
+              promedioTirosEsquina: promedio(estadisticas.tiros_esquina),
+              promedioFaltas: promedio(estadisticas.faltas),
+              promedioFuerasDeJuego: promedio(estadisticas.fueras_de_juego),
+              posicion: detalle.posicion,
+              puntos: detalle.puntos,
+              jugados: partidosJugados,
+              ganados: estadisticas.ganados,
+              empatados: estadisticas.empatados,
+              perdidos: estadisticas.perdidos,
+              golesEnContra: estadisticas.goles_encajados,
+              diferenciaGoles: estadisticas.goles - estadisticas.goles_encajados,
+              vallasInvictas: estadisticas.vallas_invictas,
+              puestoGoles: detalle.puestoGoles,
+              racha: estadisticas.racha,
+            });
+          } else {
+            setEstadisticasPerfil(null);
+          }
+
+          const jugadores = detalle.jugadores;
+          const lideresPorJugador = new Map<number, JugadorLiderEquipo>();
+          const agregarCategoria = (
+            jugadorId: number,
+            nombre: string,
+            fotoUrl: string | null,
+            categoria: CategoriaTopJugadorEquipo,
+          ) => {
+            const liderExistente = lideresPorJugador.get(jugadorId);
+            if (liderExistente) {
+              liderExistente.categorias.push(categoria);
+            } else {
+              lideresPorJugador.set(jugadorId, {
+                jugadorId,
+                nombre,
+                fotoUrl: fotoUrl ?? '',
+                categorias: [categoria],
+              });
+            }
+          };
+
+          for (const categoria of CATEGORIAS_TOP_JUGADORES) {
+            const jugadoresCategoria =
+              categoria.id === 'maximo_goleador'
+                ? detalle.goleadores
+                : jugadores;
+            const topCategoria = obtenerTopDiezJugadoresPorCategoria(
+              jugadoresCategoria,
+              categoria.id,
+            );
+            for (const { jugador, puesto, valor } of topCategoria) {
+              agregarCategoria(jugador.jugadorId, jugador.nombre, jugador.fotoUrl, {
+                id: categoria.id,
+                titulo: categoria.titulo,
+                unidad: categoria.unidad,
+                puesto,
+                valor,
+              });
+            }
+          }
+
+          for (const categoria of CATEGORIAS_TARJETAS_JUGADOR) {
+            const campo = categoria.id;
+            const ordenados = [...detalle.tarjetas].sort(
+              (a, b) =>
+                b[campo] - a[campo] || a.nombre.localeCompare(b.nombre, 'es'),
+            );
+            const puestos = obtenerPuestosCompetitivos(
+              ordenados,
+              (jugador) => jugador[campo],
+            );
+            const empatadosPrimero = ordenados.length
+              ? ordenados.filter(
+                  (jugador) => jugador[campo] === ordenados[0][campo],
+                ).length
+              : 0;
+            ordenados
+              .slice(0, Math.max(10, empatadosPrimero))
+              .forEach((jugador, index) => {
+                agregarCategoria(jugador.jugadorId, jugador.nombre, jugador.fotoUrl, {
+                  id: categoria.id,
+                  titulo: categoria.titulo,
+                  unidad: categoria.unidad,
+                  puesto: puestos[index],
+                  valor: jugador[campo],
+                });
+              });
+          }
+
+          setJugadoresLideres(
+            [...lideresPorJugador.values()].sort((a, b) =>
+              a.nombre.localeCompare(b.nombre, 'es'),
+            ),
+          );
+        } catch (error) {
+          if (!active) return;
+          console.error('Error al cargar las estadísticas del equipo:', error);
+          const mensaje =
+            error instanceof Error
+              ? error.message
+              : 'No se pudieron cargar las estadísticas del equipo.';
+          setErrorEstadisticasPerfil(mensaje);
+          setErrorJugadoresLideres(mensaje);
+          setErrorResumenPartidos(mensaje);
+          setEstadisticasPerfil(null);
+          setHistorialEstadisticas([]);
+          setJugadoresLideres([]);
+        } finally {
+          if (active) {
+            setCargandoEstadisticasPerfil(false);
+            setCargandoJugadoresLideres(false);
+          }
+        }
+      };
+
+      void cargarEstadisticasEquipo();
+      return () => {
+        active = false;
+      };
+    }, [teamId]),
+  );
 
   useEffect(() => {
     if (!teamId || activeTab !== 'PLANTILLA') return;
@@ -726,310 +817,6 @@ export default function EquiposScreen() {
       active = false;
     };
   }, [activeTab, team, teamId]);
-
-  useEffect(() => {
-    if (!teamId || activeTab !== 'ESTADÍSTICAS' || !team) return;
-
-    let active = true;
-    const idEquipo = Number(team.id);
-    const cargarEstadisticasPerfil = async () => {
-      setCargandoEstadisticasPerfil(true);
-      setErrorEstadisticasPerfil(null);
-      setEstadisticasPerfil(null);
-      try {
-        const [estadisticasResult, partidosResult, filasPosiciones] = await Promise.all([
-          supabase
-            .from('estadisticas_equipos')
-            .select('*, equipos!inner(id, nombre, escudo_url)'),
-          supabase
-            .from('partidos')
-            .select(`
-              id,
-              jornada_id,
-              fecha_partido,
-              equipo_local_id,
-              equipo_visitante_id,
-              goles_local,
-              goles_visitante,
-              estado,
-              tipo_enfrentamiento,
-              jornadas!inner(numero_jornada, tipo_fase, torneo_id)
-            `)
-            .eq('jornadas.torneo_id', TORNEO_ID),
-          obtenerTablaPosicionesFaseRegular(),
-        ]);
-
-        if (estadisticasResult.error) {
-          throw new Error(`No se pudieron cargar las estadísticas del equipo: ${estadisticasResult.error.message}`);
-        }
-        if (partidosResult.error) {
-          throw new Error(`No se pudieron cargar los partidos del torneo: ${partidosResult.error.message}`);
-        }
-        const filasEstadisticas = (estadisticasResult.data ?? []) as FilaEstadisticaEquipo[];
-        const filaEstadisticas = filasEstadisticas.find(
-          (fila) => Number(obtenerRelacion(fila.equipos)?.id) === idEquipo,
-        );
-        if (!filaEstadisticas) {
-          throw new Error('No hay estadísticas registradas para este equipo.');
-        }
-
-        const filaPosicion = filasPosiciones.find(
-          (fila) => Number(fila.equipo_id) === idEquipo,
-        );
-        if (!filaPosicion) {
-          throw new Error('No hay datos de posición para este equipo en el torneo.');
-        }
-
-        const partidosTorneo = (partidosResult.data ?? []) as PartidoEstadisticaTorneo[];
-        const metricasPorEquipo = calcularMetricasEquipos(partidosTorneo);
-        const metricasEquipo = metricasPorEquipo.get(idEquipo);
-        const partidosFinalizados = partidosTorneo.filter(
-          (partido) =>
-            partido.estado === 'FINALIZADO' &&
-            [partido.equipo_local_id, partido.equipo_visitante_id].includes(
-              idEquipo,
-            ),
-        );
-        const resultadosEquipo = calcularResultadosEquipo(
-          partidosFinalizados,
-          idEquipo,
-        );
-        const cantidadPartidos = partidosFinalizados.length;
-        const goles = metricasEquipo?.goles ?? 0;
-        const golesEnContra = metricasEquipo?.goles_encajados ?? 0;
-        const amarillas = leerNumero(filaEstadisticas.tarjetas_amarillas);
-        const rojas = leerNumero(filaEstadisticas.tarjetas_rojas);
-        const disparosPorteria = leerNumero(filaEstadisticas.disparos_porteria);
-        const puestoGoles =
-          filasEstadisticas.filter((fila) => {
-            const equipoId = Number(obtenerRelacion(fila.equipos)?.id);
-            return (metricasPorEquipo.get(equipoId)?.goles ?? 0) > goles;
-          }).length + 1;
-
-        const partidosRecientes = [...partidosFinalizados].sort((a, b) => {
-          const jornadaA = obtenerRelacion(a.jornadas)?.numero_jornada ?? -1;
-          const jornadaB = obtenerRelacion(b.jornadas)?.numero_jornada ?? -1;
-          const fechaA = obtenerInstantePartido(a.fecha_partido)?.getTime() ?? 0;
-          const fechaB = obtenerInstantePartido(b.fecha_partido)?.getTime() ?? 0;
-          return jornadaB - jornadaA || fechaB - fechaA;
-        });
-        const racha = partidosRecientes
-          .map((partido): 'G' | 'E' | 'P' | null => {
-            if (partido.goles_local == null || partido.goles_visitante == null) return null;
-            const golesLocal = Number(partido.goles_local);
-            const golesVisitante = Number(partido.goles_visitante);
-            if (!Number.isFinite(golesLocal) || !Number.isFinite(golesVisitante)) return null;
-            const esLocal = Number(partido.equipo_local_id) === idEquipo;
-            const golesEquipo = esLocal ? golesLocal : golesVisitante;
-            const golesRival = esLocal ? golesVisitante : golesLocal;
-            return golesEquipo > golesRival ? 'G' : golesEquipo === golesRival ? 'E' : 'P';
-          })
-          .filter((resultado): resultado is 'G' | 'E' | 'P' => resultado !== null)
-          .slice(0, 5);
-
-        const posicionNumerica = leerNumero(filaPosicion.posicion);
-        const posicionFallback = [...filasPosiciones]
-          .sort(
-            (a, b) =>
-              leerNumero(b.pts) - leerNumero(a.pts) ||
-              leerNumero(b.dg) - leerNumero(a.dg),
-          )
-          .findIndex((fila) => Number(fila.equipo_id) === idEquipo) + 1;
-        const promedio = (total: number) =>
-          cantidadPartidos > 0 ? total / cantidadPartidos : 0;
-
-        if (active) {
-          setEstadisticasPerfil({
-            goles,
-            amarillas,
-            rojas,
-            disparosPorteria,
-            promedioGoles: promedio(goles),
-            promedioAmarillas: promedio(amarillas),
-            promedioRojas: promedio(rojas),
-            promedioDisparosPorteria: promedio(disparosPorteria),
-            posicion:
-              Number.isInteger(posicionNumerica) && posicionNumerica > 0
-                ? posicionNumerica
-                : posicionFallback,
-            puntos: leerNumero(filaPosicion.pts),
-            jugados: cantidadPartidos,
-            ganados: resultadosEquipo.ganados,
-            empatados: resultadosEquipo.empatados,
-            perdidos: resultadosEquipo.perdidos,
-            golesEnContra,
-            diferenciaGoles: goles - golesEnContra,
-            vallasInvictas: metricasEquipo?.vallas_invictas ?? 0,
-            puestoGoles,
-            racha,
-          });
-        }
-      } catch (error) {
-        if (active) {
-          setErrorEstadisticasPerfil(
-            error instanceof Error ? error.message : 'No se pudieron cargar las estadísticas del equipo.',
-          );
-        }
-      } finally {
-        if (active) setCargandoEstadisticasPerfil(false);
-      }
-    };
-
-    void cargarEstadisticasPerfil();
-    return () => {
-      active = false;
-    };
-  }, [activeTab, team, teamId]);
-
-  useEffect(() => {
-    if (
-      !teamId ||
-      teamId === 'undefined' ||
-      teamId === 'null' ||
-      activeTab !== 'ESTADÍSTICAS'
-    ) {
-      return;
-    }
-
-    let active = true;
-    const idEquipo = Number(teamId);
-    const cargarJugadoresLideres = async () => {
-      setCargandoJugadoresLideres(true);
-      setErrorJugadoresLideres(null);
-      setJugadoresLideres([]);
-
-      try {
-        const { data, error } = await supabase
-          .from('estadisticas_jugadores')
-          .select(`
-            id,
-            jugador_id,
-            equipo_id,
-            goles,
-            asistencias,
-            generadores,
-            porterias_cero,
-            minutos_jugados,
-            tarjetas_amarillas,
-            tarjetas_rojas,
-            jugadores (
-              id,
-              nombre,
-              foto_url,
-              equipo_id
-            )
-          `);
-
-        if (error) {
-          throw new Error(
-            `No se pudieron cargar los rankings de jugadores: ${error.message}`,
-          );
-        }
-
-        const filas = (data ?? []) as FilaEstadisticaJugadorTop[];
-        const filasSinJugador = filas.filter((fila) => {
-          const jugador = obtenerRelacion(fila.jugadores);
-          return !jugador?.nombre?.trim();
-        });
-        if (filasSinJugador.length > 0) {
-          console.error(
-            'Registros de estadísticas sin nombre de jugador relacionado:',
-            filasSinJugador.map((fila) => fila.id),
-          );
-        }
-
-        const jugadores: (JugadorEstadisticaRanking & {
-          nombre: string;
-          fotoUrl: string;
-        })[] = filas.flatMap((fila) => {
-          const jugador = obtenerRelacion(fila.jugadores);
-          if (!jugador?.nombre?.trim()) return [];
-
-          return [{
-            id: fila.id,
-            jugadorId: fila.jugador_id,
-            equipoId: fila.equipo_id,
-            nombre: jugador.nombre.trim(),
-            fotoUrl: jugador.foto_url ?? '',
-            goles: leerNumero(fila.goles),
-            asistencias: leerNumero(fila.asistencias),
-            generadores: leerNumero(fila.generadores),
-            porterias_cero: leerNumero(fila.porterias_cero),
-            minutos_jugados: leerNumero(fila.minutos_jugados),
-            tarjetas_amarillas: leerNumero(fila.tarjetas_amarillas),
-            tarjetas_rojas: leerNumero(fila.tarjetas_rojas),
-          }];
-        });
-
-        const lideresPorJugador = new Map<number, JugadorLiderEquipo>();
-        for (const categoria of CATEGORIAS_TOP_JUGADORES) {
-          const topCategoria = obtenerTopDiezJugadoresPorCategoria(
-            jugadores,
-            categoria.id,
-          );
-
-          for (const { jugador, puesto, valor } of topCategoria) {
-            if (Number(jugador.equipoId) !== idEquipo) continue;
-
-            const categoriaJugador: CategoriaTopJugadorEquipo = {
-              id: categoria.id,
-              titulo: categoria.titulo,
-              unidad: categoria.unidad,
-              puesto,
-              valor,
-            };
-            const liderExistente = lideresPorJugador.get(jugador.jugadorId);
-            if (liderExistente) {
-              if (
-                !liderExistente.categorias.some(
-                  (item) => item.id === categoria.id,
-                )
-              ) {
-                liderExistente.categorias.push(categoriaJugador);
-              }
-              continue;
-            }
-
-            lideresPorJugador.set(jugador.jugadorId, {
-              jugadorId: jugador.jugadorId,
-              nombre: jugador.nombre,
-              fotoUrl: jugador.fotoUrl,
-              categorias: [categoriaJugador],
-            });
-          }
-        }
-
-        if (active) {
-          setJugadoresLideres(
-            [...lideresPorJugador.values()].sort((a, b) =>
-              a.nombre.localeCompare(b.nombre, 'es'),
-            ),
-          );
-          if (filasSinJugador.length > 0) {
-            setErrorJugadoresLideres(
-              `Se omitieron ${filasSinJugador.length} registros sin jugador relacionado.`,
-            );
-          }
-        }
-      } catch (error) {
-        console.error('Error al cargar los jugadores líderes del equipo:', error);
-        if (active) {
-          setErrorJugadoresLideres(
-            error instanceof Error
-              ? error.message
-              : 'No se pudieron cargar los rankings de jugadores.',
-          );
-        }
-      } finally {
-        if (active) setCargandoJugadoresLideres(false);
-      }
-    };
-
-    void cargarJugadoresLideres();
-    return () => {
-      active = false;
-    };
-  }, [activeTab, teamId]);
 
   const partidosProgramados = useMemo(
     () => {
@@ -1355,6 +1142,31 @@ export default function EquiposScreen() {
                         promedio: estadisticasPerfil.promedioGoles,
                       },
                       {
+                        titulo: 'REMATES',
+                        valor: estadisticasPerfil.remates,
+                        promedio: estadisticasPerfil.promedioRemates,
+                      },
+                      {
+                        titulo: 'REMATES A PORTERÍA',
+                        valor: estadisticasPerfil.disparosPorteria,
+                        promedio: estadisticasPerfil.promedioDisparosPorteria,
+                      },
+                      {
+                        titulo: 'TIROS DE ESQUINA',
+                        valor: estadisticasPerfil.tirosEsquina,
+                        promedio: estadisticasPerfil.promedioTirosEsquina,
+                      },
+                      {
+                        titulo: 'FALTAS',
+                        valor: estadisticasPerfil.faltas,
+                        promedio: estadisticasPerfil.promedioFaltas,
+                      },
+                      {
+                        titulo: 'FUERAS DE JUEGO',
+                        valor: estadisticasPerfil.fuerasDeJuego,
+                        promedio: estadisticasPerfil.promedioFuerasDeJuego,
+                      },
+                      {
                         titulo: 'AMARILLAS',
                         valor: estadisticasPerfil.amarillas,
                         promedio: estadisticasPerfil.promedioAmarillas,
@@ -1363,11 +1175,6 @@ export default function EquiposScreen() {
                         titulo: 'ROJAS',
                         valor: estadisticasPerfil.rojas,
                         promedio: estadisticasPerfil.promedioRojas,
-                      },
-                      {
-                        titulo: 'DISPAROS A PORTERÍA',
-                        valor: estadisticasPerfil.disparosPorteria,
-                        promedio: estadisticasPerfil.promedioDisparosPorteria,
                       },
                     ].map((metrica) => (
                       <View key={metrica.titulo} style={styles.teamStatCard}>
@@ -1409,8 +1216,13 @@ export default function EquiposScreen() {
                   <View style={styles.teamGeneralCard}>
                     <Text style={styles.teamStatsHeading}>GENERAL</Text>
                     {[
-                      ['Posición', `${estadisticasPerfil.posicion}.º`],
-                      ['Puntos', estadisticasPerfil.puntos],
+                      [
+                        'Posición',
+                        estadisticasPerfil.posicion
+                          ? `${estadisticasPerfil.posicion}.º`
+                          : '—',
+                      ],
+                      ['Puntos', estadisticasPerfil.puntos ?? '—'],
                       ['Jugados', estadisticasPerfil.jugados],
                       ['Ganados', estadisticasPerfil.ganados],
                       ['Empatados', estadisticasPerfil.empatados],
@@ -1433,7 +1245,9 @@ export default function EquiposScreen() {
                       <Text style={styles.teamGeneralLabel}>Goles</Text>
                       <View style={styles.teamGoalsSummary}>
                         <Text style={styles.teamGoalsRank}>
-                          {estadisticasPerfil.puestoGoles}.º DE LA LIGA
+                          {estadisticasPerfil.puestoGoles
+                            ? `${estadisticasPerfil.puestoGoles}.º DE LA LIGA`
+                            : 'SIN POSICIÓN'}
                         </Text>
                         <Text style={styles.teamGeneralValue}>{estadisticasPerfil.goles}</Text>
                       </View>
@@ -1447,6 +1261,43 @@ export default function EquiposScreen() {
                         <Text style={styles.teamGeneralValue}>{valor}</Text>
                       </View>
                     ))}
+                  </View>
+
+                  <View style={styles.teamGeneralCard}>
+                    <Text style={styles.teamStatsHeading}>
+                      HISTORIAL POR PARTIDO
+                    </Text>
+                    {historialEstadisticas.length > 0 ? (
+                      historialEstadisticas.map((partido) => {
+                        const esLocal =
+                          partido.equipo_local_id === Number(team.id);
+                        return (
+                          <View
+                            key={partido.id}
+                            style={styles.teamGeneralRow}
+                          >
+                            <Text
+                              style={styles.teamGeneralLabel}
+                              numberOfLines={1}
+                            >
+                              {`J${partido.numero_jornada ?? '—'} · ${
+                                esLocal
+                                  ? partido.equipo_visitante
+                                  : partido.equipo_local
+                              }`}
+                            </Text>
+                            <Text style={styles.teamGeneralValue}>
+                              {partido.goles_local ?? '--'} -{' '}
+                              {partido.goles_visitante ?? '--'}
+                            </Text>
+                          </View>
+                        );
+                      })
+                    ) : (
+                      <Text style={styles.teamStatsSubtle}>
+                        No hay historial de partidos para este torneo.
+                      </Text>
+                    )}
                   </View>
 
                   <View style={styles.teamTopPlayersCard}>
@@ -1545,7 +1396,11 @@ export default function EquiposScreen() {
                     )}
                   </View>
                 </>
-              ) : null}
+              ) : (
+                <Text style={styles.teamStatsSubtle}>
+                  No hay estadísticas registradas para este equipo en el torneo.
+                </Text>
+              )}
             </View>
           )}
 

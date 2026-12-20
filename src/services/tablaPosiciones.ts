@@ -198,7 +198,9 @@ export const calcularTablaPosicionesFaseRegular = (
     .map((equipo, index) => ({ ...equipo, posicion: index + 1 }));
 };
 
-export const obtenerTablaPosicionesFaseRegular = async () => {
+export const obtenerTablaPosicionesFaseRegular = async (
+  torneoId = 1,
+) => {
   const { data, error } = await supabase
     .from('partidos')
     .select(`
@@ -212,7 +214,7 @@ export const obtenerTablaPosicionesFaseRegular = async () => {
       local:equipos!equipo_local_id(nombre, escudo_url),
       visitante:equipos!equipo_visitante_id(nombre, escudo_url)
     `)
-    .eq('jornadas.torneo_id', 1);
+    .eq('jornadas.torneo_id', torneoId);
 
   if (error) throw error;
   const partidos = ((data ?? []) as FilaPartidoClasificacion[]).map(

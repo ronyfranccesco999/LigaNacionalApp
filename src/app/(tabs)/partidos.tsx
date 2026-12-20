@@ -19,6 +19,12 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useThemeContext, useThemedStyles } from '../../context/ThemeContext';
 import { supabase } from '../../services/supabase';
+import {
+  getDetallePartido,
+  getEstadisticasJugadorPartido,
+  type DetallePartido,
+  type EstadisticaJugadorPartido,
+} from '../../services/estadisticasService';
 import { calcularTablaPosicionesFaseRegular } from '../../services/tablaPosiciones';
 import { obtenerSiglasEquipo } from '../../utils/siglasEquipos';
 
@@ -898,9 +904,22 @@ export default function PartidosScreen() {
     rawInitialTab === 'POSICIONES' ? 'posiciones' : 'calendario',
   );
   const [partidoDetalleId, setPartidoDetalleId] = useState<number | null>(null);
+  const [detallePartidoCargado, setDetallePartidoCargado] =
+    useState<DetallePartido | null>(null);
+  const [estadisticasJugadoresDetalle, setEstadisticasJugadoresDetalle] =
+    useState<EstadisticaJugadorPartido[]>([]);
+  const [cargandoDetallePartido, setCargandoDetallePartido] = useState(false);
+  const [errorDetallePartido, setErrorDetallePartido] = useState<string | null>(
+    null,
+  );
+  const [errorEstadisticasJugadoresDetalle, setErrorEstadisticasJugadoresDetalle] =
+    useState<string | null>(null);
   const [pestanaDetallePartido, setPestanaDetallePartido] = useState<
     'jugadas' | 'alineaciones' | 'estadisticas'
   >('jugadas');
+  const [pestanaEstadisticasDetalle, setPestanaEstadisticasDetalle] = useState<
+    'equipos' | 'jugadores'
+  >('equipos');
   const [bracketSubTab, setBracketSubTab] = useState<'repechaje' | 'semifinales' | 'final'>('repechaje');
   const faseInicialBracketAjustada = useRef(false);
   const faseBracketSeleccionadaManualmente = useRef(false);
@@ -1002,6 +1021,51 @@ export default function PartidosScreen() {
   }, []);
 
   useEffect(() => {
+    if (partidoDetalleId === null) return;
+
+    let active = true;
+    const cargarDetalle = async () => {
+      setCargandoDetallePartido(true);
+      setErrorDetallePartido(null);
+      setErrorEstadisticasJugadoresDetalle(null);
+      setDetallePartidoCargado(null);
+      setEstadisticasJugadoresDetalle([]);
+
+      const [detalleResult, jugadoresResult] = await Promise.allSettled([
+        getDetallePartido(partidoDetalleId),
+        getEstadisticasJugadorPartido(partidoDetalleId),
+      ]);
+      if (!active) return;
+
+      if (detalleResult.status === 'fulfilled') {
+        setDetallePartidoCargado(detalleResult.value);
+      } else {
+        console.error('Error al cargar el detalle del partido:', detalleResult.reason);
+        setErrorDetallePartido(obtenerMensajeError(detalleResult.reason));
+      }
+
+      if (jugadoresResult.status === 'fulfilled') {
+        setEstadisticasJugadoresDetalle(jugadoresResult.value);
+      } else {
+        console.error(
+          'Error al cargar las estadísticas de jugadores del partido:',
+          jugadoresResult.reason,
+        );
+        setErrorEstadisticasJugadoresDetalle(
+          obtenerMensajeError(jugadoresResult.reason),
+        );
+      }
+
+      setCargandoDetallePartido(false);
+    };
+
+    void cargarDetalle();
+    return () => {
+      active = false;
+    };
+  }, [partidoDetalleId]);
+
+  useEffect(() => {
     if (loading || faseInicialBracketAjustada.current) return;
 
     const faseInicial = (['FINAL', 'SEMIFINAL', 'REPECHAJE'] as const).find(
@@ -1068,6 +1132,19 @@ export default function PartidosScreen() {
   const partidoDetalle = partidosTorneoData.find(
     (partido) => partido.id === partidoDetalleId,
   ) ?? null;
+  const estadisticasLocalesDetalle =
+    detallePartidoCargado?.estadisticasEquipos.find(
+      (estadistica) =>
+        estadistica.equipo_id === partidoDetalle?.equipo_local_id,
+    ) ?? null;
+  const estadisticasVisitantesDetalle =
+    detallePartidoCargado?.estadisticasEquipos.find(
+      (estadistica) =>
+        estadistica.equipo_id === partidoDetalle?.equipo_visitante_id,
+    ) ?? null;
+  const goleadoresPartidoDetalle = estadisticasJugadoresDetalle.filter(
+    (jugador) => jugador.goles > 0,
+  );
   const estadoPartidoDetalle = normalizarEtiqueta(partidoDetalle?.estado);
   const partidoDetalleFinalizado = [
     'FINALIZADO',
@@ -1082,7 +1159,27 @@ export default function PartidosScreen() {
   const etiquetaEstadoPartidoDetalle = partidoDetalleFinalizado
     ? 'FINAL'
     : estadoPartidoDetalle || 'PROGRAMADO';
-  const eventosPartidoDetalle: EventoTimelinePartido[] = [];
+  const eventosPartidoDetalle: EventoTimelinePartido[] = (
+    detallePartidoCargado?.eventos ?? []
+  ).flatMap((evento) => {
+    if (evento.minuto === null) return [];
+    const descripcion = [
+      evento.jugadorNombre,
+      evento.descripcion &&
+      normalizarEtiqueta(evento.descripcion) !== normalizarEtiqueta(evento.tipo)
+        ? evento.descripcion
+        : null,
+    ]
+      .filter((parte): parte is string => Boolean(parte))
+      .join(' · ');
+    return [{
+      id: evento.id,
+      minuto: evento.minuto,
+      minutoAdicional: evento.minutoAdicional,
+      titulo: evento.tipo ?? 'EVENTO',
+      descripcion: descripcion || null,
+    }];
+  });
 
   const renderSerieBracket = (serie: SerieBracket, esFinal = false) => (
     <View
@@ -1699,10 +1796,27 @@ export default function PartidosScreen() {
 
               <View style={styles.matchDetailScorers}>
                 <Text style={styles.matchDetailSectionTitle}>GOLEADORES</Text>
-                <Text style={styles.matchDetailEmptyText}>
-                  Los goleadores aparecerán aquí cuando estén disponibles los
-                  eventos del partido.
-                </Text>
+                {cargandoDetallePartido ? (
+                  <ActivityIndicator size="small" color="#60a5fa" />
+                ) : errorDetallePartido ? (
+                  <Text style={styles.matchDetailEmptyText}>
+                    {errorDetallePartido}
+                  </Text>
+                ) : goleadoresPartidoDetalle.length > 0 ? (
+                  goleadoresPartidoDetalle.map((jugador) => (
+                    <Text
+                      key={`${jugador.equipo_id}-${jugador.jugador_id}`}
+                      style={styles.matchDetailScorerText}
+                    >
+                      {jugador.jugador_nombre}
+                      {jugador.goles > 1 ? ` · ${jugador.goles}` : ''}
+                    </Text>
+                  ))
+                ) : (
+                  <Text style={styles.matchDetailEmptyText}>
+                    No hay goleadores registrados para este partido.
+                  </Text>
+                )}
               </View>
 
               <View style={styles.matchDetailTabs}>
@@ -1743,6 +1857,14 @@ export default function PartidosScreen() {
                   <Text style={styles.matchDetailSectionTitle}>
                     LÍNEA DE TIEMPO
                   </Text>
+                  {cargandoDetallePartido ? (
+                    <ActivityIndicator size="small" color="#60a5fa" />
+                  ) : errorDetallePartido ? (
+                    <Text style={styles.matchDetailEmptyText}>
+                      {errorDetallePartido}
+                    </Text>
+                  ) : null}
+                  {!cargandoDetallePartido && !errorDetallePartido && (
                   <View style={styles.matchTimeline}>
                     <View style={styles.matchTimelineTrack} />
                     {!partidoDetalleProgramado && (
@@ -1833,28 +1955,176 @@ export default function PartidosScreen() {
                       </View>
                     )}
                   </View>
+                  )}
                 </View>
               ) : (
-                <View style={styles.matchDetailPlaceholderPanel}>
-                  <Ionicons
-                    name={
-                      pestanaDetallePartido === 'alineaciones'
-                        ? 'people-outline'
-                        : 'stats-chart-outline'
-                    }
-                    size={30}
-                    color="#60a5fa"
-                  />
-                  <Text style={styles.matchDetailSectionTitle}>
-                    {pestanaDetallePartido === 'alineaciones'
-                      ? 'ALINEACIONES'
-                      : 'ESTADÍSTICAS'}
-                  </Text>
-                  <Text style={styles.matchDetailEmptyText}>
-                    {pestanaDetallePartido === 'alineaciones'
-                      ? 'Esta sección está lista para conectarse con las alineaciones del partido.'
-                      : 'Esta sección está lista para conectarse con las estadísticas del partido.'}
-                  </Text>
+                <View style={styles.matchDetailPanel}>
+                  {cargandoDetallePartido ? (
+                    <ActivityIndicator size="small" color="#60a5fa" />
+                  ) : errorDetallePartido ? (
+                    <Text style={styles.matchDetailEmptyText}>
+                      {errorDetallePartido}
+                    </Text>
+                  ) : pestanaDetallePartido === 'alineaciones' ? (
+                    <>
+                      <Text style={styles.matchDetailSectionTitle}>
+                        ALINEACIONES
+                      </Text>
+                      {[{
+                        id: partidoDetalle.equipo_local_id,
+                        nombre: partidoDetalle.local?.nombre ?? 'Local',
+                      }, {
+                        id: partidoDetalle.equipo_visitante_id,
+                        nombre: partidoDetalle.visitante?.nombre ?? 'Visitante',
+                      }].map((equipo) => {
+                        const jugadores = (detallePartidoCargado?.alineaciones ?? [])
+                          .filter((alineacion) => alineacion.equipo_id === equipo.id);
+                        return (
+                          <View
+                            key={equipo.id}
+                            style={styles.matchDetailTeamStats}
+                          >
+                            <Text style={styles.matchDetailTeamStatsTitle}>
+                              {equipo.nombre}
+                            </Text>
+                            {jugadores.length > 0 ? (
+                              jugadores.map((jugador) => (
+                                <View
+                                  key={jugador.id}
+                                  style={styles.matchDetailDataRow}
+                                >
+                                  <Text style={styles.matchDetailDataLabel}>
+                                    {jugador.dorsal ? `#${jugador.dorsal} ` : ''}
+                                    {jugador.nombre}
+                                    {jugador.titular === false
+                                      ? ' · Suplente'
+                                      : ''}
+                                  </Text>
+                                  <Text style={styles.matchDetailDataValue}>
+                                    {jugador.posicion ?? ''}
+                                  </Text>
+                                </View>
+                              ))
+                            ) : (
+                              <Text style={styles.matchDetailEmptyText}>
+                                No hay alineación registrada.
+                              </Text>
+                            )}
+                          </View>
+                        );
+                      })}
+                    </>
+                  ) : (
+                    <>
+                      <View style={styles.matchDetailStatsTabs}>
+                        {([
+                          ['equipos', 'EQUIPOS'],
+                          ['jugadores', 'JUGADORES'],
+                        ] as const).map(([tab, etiqueta]) => (
+                          <TouchableOpacity
+                            key={tab}
+                            accessibilityRole="tab"
+                            accessibilityState={{
+                              selected: pestanaEstadisticasDetalle === tab,
+                            }}
+                            onPress={() => setPestanaEstadisticasDetalle(tab)}
+                            style={[
+                              styles.matchDetailStatsTab,
+                              pestanaEstadisticasDetalle === tab &&
+                                styles.matchDetailStatsTabActive,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.matchDetailStatsTabText,
+                                pestanaEstadisticasDetalle === tab &&
+                                  styles.matchDetailStatsTabTextActive,
+                              ]}
+                            >
+                              {etiqueta}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                      {pestanaEstadisticasDetalle === 'equipos' ? (
+                        <>
+                          {[{
+                            nombre: partidoDetalle.local?.nombre ?? 'Local',
+                            estadisticas: estadisticasLocalesDetalle,
+                          }, {
+                            nombre: partidoDetalle.visitante?.nombre ?? 'Visitante',
+                            estadisticas: estadisticasVisitantesDetalle,
+                          }].map((equipo) => (
+                            <View
+                              key={equipo.nombre}
+                              style={styles.matchDetailTeamStats}
+                            >
+                              <Text style={styles.matchDetailTeamStatsTitle}>
+                                {equipo.nombre}
+                              </Text>
+                              {equipo.estadisticas ? (
+                                [
+                                  ['Posesión', equipo.estadisticas.posesion === null
+                                    ? '—'
+                                    : `${equipo.estadisticas.posesion}%`],
+                                  ['Remates', equipo.estadisticas.remates],
+                                  ['A puerta', equipo.estadisticas.remates_a_puerta],
+                                  ['Tiros de esquina', equipo.estadisticas.tiros_esquina],
+                                  ['Faltas', equipo.estadisticas.faltas],
+                                  ['Fueras de juego', equipo.estadisticas.fueras_de_juego],
+                                  ['Amarillas', equipo.estadisticas.tarjetas_amarillas],
+                                  ['Rojas', equipo.estadisticas.tarjetas_rojas],
+                                ].map(([etiqueta, valor]) => (
+                                  <View
+                                    key={etiqueta}
+                                    style={styles.matchDetailDataRow}
+                                  >
+                                    <Text style={styles.matchDetailDataLabel}>
+                                      {etiqueta}
+                                    </Text>
+                                    <Text style={styles.matchDetailDataValue}>
+                                      {valor ?? '—'}
+                                    </Text>
+                                  </View>
+                                ))
+                              ) : (
+                                <Text style={styles.matchDetailEmptyText}>
+                                  No hay estadísticas registradas.
+                                </Text>
+                              )}
+                            </View>
+                          ))}
+                        </>
+                      ) : errorEstadisticasJugadoresDetalle ? (
+                        <Text style={styles.matchDetailEmptyText}>
+                          {errorEstadisticasJugadoresDetalle}
+                        </Text>
+                      ) : estadisticasJugadoresDetalle.length > 0 ? (
+                        estadisticasJugadoresDetalle.map((jugador) => (
+                          <View
+                            key={`${jugador.equipo_id}-${jugador.jugador_id}`}
+                            style={styles.matchDetailPlayerStatsRow}
+                          >
+                            <View style={styles.matchDetailPlayerStatsCopy}>
+                              <Text style={styles.matchDetailDataLabel}>
+                                {jugador.jugador_nombre}
+                              </Text>
+                              <Text style={styles.matchDetailPlayerTeam}>
+                                {jugador.equipo}
+                              </Text>
+                            </View>
+                            <Text style={styles.matchDetailDataValue}>
+                              {`G ${jugador.goles} · A ${jugador.amarillas} · R ${jugador.rojas}`}
+                            </Text>
+                          </View>
+                        ))
+                      ) : (
+                        <Text style={styles.matchDetailEmptyText}>
+                          No hay estadísticas de jugadores registradas.
+                        </Text>
+                      )}
+                    </>
+                  )}
                 </View>
               )}
             </ScrollView>
@@ -2022,6 +2292,12 @@ const baseStyles = StyleSheet.create({
     padding: 16,
     marginBottom: 16,
   },
+  matchDetailScorerText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
   matchDetailSectionTitle: {
     color: '#e2e8f0',
     fontSize: 12,
@@ -2066,6 +2342,72 @@ const baseStyles = StyleSheet.create({
     borderColor: '#1e355e',
     padding: 16,
     minHeight: 220,
+  },
+  matchDetailStatsTabs: {
+    flexDirection: 'row',
+    backgroundColor: '#07162f',
+    borderRadius: 10,
+    padding: 3,
+    marginBottom: 14,
+  },
+  matchDetailStatsTab: {
+    flex: 1,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+  },
+  matchDetailStatsTabActive: { backgroundColor: '#1D63DC' },
+  matchDetailStatsTabText: {
+    color: '#94a3b8',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  matchDetailStatsTabTextActive: { color: '#ffffff' },
+  matchDetailTeamStats: { marginBottom: 18 },
+  matchDetailTeamStatsTitle: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '900',
+    marginBottom: 8,
+  },
+  matchDetailDataRow: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1e355e',
+    paddingVertical: 6,
+  },
+  matchDetailDataLabel: {
+    flex: 1,
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  matchDetailDataValue: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+    textAlign: 'right',
+  },
+  matchDetailPlayerStatsRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1e355e',
+    paddingVertical: 7,
+  },
+  matchDetailPlayerStatsCopy: { flex: 1 },
+  matchDetailPlayerTeam: {
+    color: '#94a3b8',
+    fontSize: 11,
+    marginTop: 3,
   },
   matchTimeline: { position: 'relative', paddingVertical: 4 },
   matchTimelineTrack: {

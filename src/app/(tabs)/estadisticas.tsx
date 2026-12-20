@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import type { ComponentRef } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -20,75 +20,26 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { FotoJugador } from '../../components/FotoJugador';
 import { useThemeContext, useThemedStyles } from '../../context/ThemeContext';
 import {
-  calcularMetricasEquipos,
-  type PartidoEstadistica,
-} from '../../services/metricasEquipos';
-import {
   CATEGORIAS_TOP_JUGADORES,
   obtenerColumnaMetricaJugador,
   obtenerPuestosCompetitivos,
   ordenarJugadoresPorCategoria,
-  type JugadorEstadisticaRanking,
 } from '../../services/rankingJugadores';
-import { supabase } from '../../services/supabase';
+import {
+  getEstadisticasTorneo,
+  type EstadisticaEquipoTorneo,
+  type JugadorEstadisticaTorneo,
+} from '../../services/estadisticasService';
 import { obtenerUrlFotoJugador } from '../../utils/fotosJugadores';
 
-interface EstadisticaEquipo {
-  id: number;
-  equipoId: number;
-  nombre: string;
-  escudoUrl: string | null;
+type EstadisticaEquipo = EstadisticaEquipoTorneo & {
   fotoUrl?: string;
   club?: string;
-  goles: number;
-  goles_encajados: number;
-  vallas_invictas: number;
-  disparos: number;
-  disparos_porteria: number;
-  tarjetas_amarillas: number;
-  tarjetas_rojas: number;
-}
-
-interface RelacionJugadorEstadistica {
-  nombre: string | null;
-  dorsal: number | string | null;
-  posicion: string | null;
-  equipo_id: number | null;
-  foto_url: string | null;
-}
-
-interface RelacionEquipoEstadistica {
-  nombre: string | null;
-  escudo_url: string | null;
-}
-
-interface FilaEstadisticaJugador {
-  id: number;
-  jugador_id: number;
-  equipo_id: number;
-  goles: number | string | null;
-  asistencias: number | string | null;
-  generadores: number | string | null;
-  porterias_cero: number | string | null;
-  minutos_jugados: number | string | null;
-  tarjetas_amarillas: number | string | null;
-  tarjetas_rojas: number | string | null;
-  jugadores:
-    | RelacionJugadorEstadistica
-    | RelacionJugadorEstadistica[]
-    | null;
-  equipos:
-    | RelacionEquipoEstadistica
-    | RelacionEquipoEstadistica[]
-    | null;
-}
-
-interface EstadisticaJugador extends JugadorEstadisticaRanking {
-  nombre: string;
-  club: string;
-  fotoUrl: string;
-  escudoUrl: string | null;
-}
+};
+type EstadisticaJugador = JugadorEstadisticaTorneo & {
+  fotoUrl?: string | null;
+  club?: string;
+};
 
 interface RestauracionEstadisticas {
   scrollY: number;
@@ -99,14 +50,15 @@ type CampoMetricaEquipo =
   | 'goles'
   | 'goles_encajados'
   | 'vallas_invictas'
-  | 'disparos'
-  | 'disparos_porteria'
+  | 'remates'
+  | 'remates_a_puerta'
+  | 'tiros_esquina'
+  | 'faltas'
+  | 'fueras_de_juego'
   | 'tarjetas_amarillas'
   | 'tarjetas_rojas';
 
 const TORNEO_ID = 1;
-const obtenerRelacion = <T,>(relacion: T | T[] | null): T | null =>
-  Array.isArray(relacion) ? relacion[0] ?? null : relacion;
 
 const contarEmpatesPrimerPuesto = <T,>(
   elementos: T[],
@@ -130,8 +82,11 @@ const categoriasEstadisticasEquipo = [
   { id: 'equipo_goles', titulo: 'GOLES', unidad: 'GOLES', totalDetalle: 12 },
   { id: 'equipo_goles_encajados', titulo: 'GOLES ENCAJADOS', unidad: 'ENCAJADOS', totalDetalle: 12 },
   { id: 'equipo_vallas_invictas', titulo: 'VALLAS INVICTAS', unidad: 'VALLAS INVICTAS', totalDetalle: 12 },
-  { id: 'equipo_disparos', titulo: 'DISPAROS', unidad: 'DISPAROS', totalDetalle: 12 },
-  { id: 'equipo_disparos_porteria', titulo: 'DISPAROS A PORTERÍA', unidad: 'A PORTERÍA', totalDetalle: 12 },
+  { id: 'equipo_remates', titulo: 'REMATES', unidad: 'REMATES', totalDetalle: 12 },
+  { id: 'equipo_remates_a_puerta', titulo: 'REMATES A PORTERÍA', unidad: 'A PORTERÍA', totalDetalle: 12 },
+  { id: 'equipo_tiros_esquina', titulo: 'TIROS DE ESQUINA', unidad: 'ESQUINAS', totalDetalle: 12 },
+  { id: 'equipo_faltas', titulo: 'FALTAS', unidad: 'FALTAS', totalDetalle: 12 },
+  { id: 'equipo_fueras_de_juego', titulo: 'FUERAS DE JUEGO', unidad: 'FUERAS DE JUEGO', totalDetalle: 12 },
   { id: 'equipo_tarjetas_amarillas', titulo: 'TARJETAS AMARILLAS', unidad: 'AMARILLAS', totalDetalle: 12 },
   { id: 'equipo_tarjetas_rojas', titulo: 'TARJETAS ROJAS', unidad: 'ROJAS', totalDetalle: 12 },
 ];
@@ -159,9 +114,11 @@ export default function EstadisticasScreen() {
   const [errorEstadisticasJugadores, setErrorEstadisticasJugadores] =
     useState<string | null>(null);
   const [equiposDatosListos, setEquiposDatosListos] = useState(false);
+  const [cargandoJugadores, setCargandoJugadores] = useState(false);
   const [restauracionPendiente, setRestauracionPendiente] =
     useState<RestauracionEstadisticas | null>(null);
 
+  const solicitudEstadisticasRef = useRef(0);
   const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const scrollOffsetRef = useRef<number>(0);
   const expandedScrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -190,173 +147,59 @@ export default function EstadisticasScreen() {
 
   const cargarDatosSupabase = useCallback(async () => {
     const cargarEquipos = activeTab === 'equipo';
+    const solicitud = ++solicitudEstadisticasRef.current;
     try {
       if (cargarEquipos) {
         setEquiposDatosListos(false);
         setErrorEstadisticasEquipos(null);
         setEquiposDataState([]);
       } else {
+        setCargandoJugadores(true);
         setErrorEstadisticasJugadores(null);
         setJugadoresDataState([]);
       }
 
-      if (cargarEquipos) {
-        const [estadisticasResult, partidosResult] = await Promise.all([
-          supabase
-            .from('estadisticas_equipos')
-            .select(`
-              *,
-              equipos(id, nombre, escudo_url)
-            `)
-            .order('id', { ascending: true }),
-          supabase
-            .from('partidos')
-            .select(`
-              equipo_local_id,
-              equipo_visitante_id,
-              goles_local,
-              goles_visitante,
-              estado,
-              tipo_enfrentamiento,
-              jornadas!inner(numero_jornada, tipo_fase, torneo_id)
-            `)
-            .eq('jornadas.torneo_id', TORNEO_ID),
-        ]);
-
-        if (estadisticasResult.error) {
-          throw new Error(
-            `No se pudieron cargar las estadísticas de equipos: ${estadisticasResult.error.message}`,
-          );
-        }
-        if (partidosResult.error) {
-          throw new Error(
-            `No se pudieron cargar los partidos para las estadísticas de equipos: ${partidosResult.error.message}`,
-          );
-        }
-
-        const metricasPorEquipo = calcularMetricasEquipos(
-          (partidosResult.data ?? []) as PartidoEstadistica[],
-        );
-        const formateados: EstadisticaEquipo[] = (
-          estadisticasResult.data ?? []
-        ).map((item: any) => {
-          const equipoId = Number(item.equipos?.id);
-          const metricas = metricasPorEquipo.get(equipoId);
-          return {
-            id: item.id,
-            equipoId,
-            nombre: item.equipos?.nombre || 'Esperando datos',
-            escudoUrl: item.equipos?.escudo_url || null,
-            goles: metricas?.goles ?? 0,
-            goles_encajados: metricas?.goles_encajados ?? 0,
-            vallas_invictas: metricas?.vallas_invictas ?? 0,
-            disparos: Number(item.disparos ?? 0),
-            disparos_porteria: Number(item.disparos_porteria ?? 0),
-            tarjetas_amarillas: Number(item.tarjetas_amarillas ?? 0),
-            tarjetas_rojas: Number(item.tarjetas_rojas ?? 0),
-          };
-        });
-        setEquiposDataState(formateados);
-      } else {
-        const { data, error } = await supabase
-          .from('estadisticas_jugadores')
-          .select(`
-            id,
-            jugador_id,
-            equipo_id,
-            goles,
-            asistencias,
-            generadores,
-            porterias_cero,
-            minutos_jugados,
-            tarjetas_amarillas,
-            tarjetas_rojas,
-            jugadores (
-              nombre,
-              dorsal,
-              posicion,
-              equipo_id,
-              foto_url
-            ),
-            equipos (
-              nombre,
-              escudo_url
-            )
-          `);
-
-        if (error) {
-          throw new Error(
-            `No se pudieron cargar las estadísticas de jugadores: ${error.message}`,
-          );
-        }
-
-        const filas = (data ?? []) as FilaEstadisticaJugador[];
-        const filasSinRelacion = filas.filter((item) => {
-          const jugador = obtenerRelacion(item.jugadores);
-          const equipo = obtenerRelacion(item.equipos);
-          return !jugador?.nombre?.trim() || !equipo?.nombre?.trim();
-        });
-        if (filasSinRelacion.length > 0) {
-          const ids = filasSinRelacion.map((item) => item.id);
-          console.error(
-            'Registros de estadísticas sin nombre de jugador o equipo relacionado:',
-            ids,
-          );
-          setErrorEstadisticasJugadores(
-            `Se omitieron ${ids.length} registros sin jugador o equipo relacionado.`,
-          );
-        }
-
-        setJugadoresDataState(
-          filas.flatMap((item) => {
-            const jugador = obtenerRelacion(item.jugadores);
-            const equipo = obtenerRelacion(item.equipos);
-            if (!jugador?.nombre?.trim() || !equipo?.nombre?.trim()) return [];
-
-            return [{
-              id: item.id,
-              jugadorId: item.jugador_id,
-              equipoId: item.equipo_id,
-              nombre: jugador.nombre.trim(),
-              club: equipo.nombre.trim(),
-              fotoUrl: obtenerUrlFotoJugador(jugador.foto_url),
-              escudoUrl: equipo.escudo_url,
-              goles: Number(item.goles ?? 0),
-              asistencias: Number(item.asistencias ?? 0),
-              generadores: Number(item.generadores ?? 0),
-              porterias_cero: Number(item.porterias_cero ?? 0),
-              minutos_jugados: Number(item.minutos_jugados ?? 0),
-              tarjetas_amarillas: Number(item.tarjetas_amarillas ?? 0),
-              tarjetas_rojas: Number(item.tarjetas_rojas ?? 0),
-            }];
-          }),
-        );
-      }
+      const datos = await getEstadisticasTorneo(TORNEO_ID);
+      if (solicitud !== solicitudEstadisticasRef.current) return;
+      setEquiposDataState(datos.equipos);
+      setJugadoresDataState(
+        datos.jugadores.map((jugador) => ({
+          ...jugador,
+          fotoUrl: obtenerUrlFotoJugador(jugador.fotoUrl ?? undefined),
+        })),
+      );
     } catch (error) {
       const mensaje = error instanceof Error ? error.message : 'Error inesperado.';
+      if (solicitud !== solicitudEstadisticasRef.current) return;
       console.error(
-        `Error al cargar estadísticas de ${cargarEquipos ? 'equipos' : 'jugadores'}:`,
+        'Error al cargar las estadísticas del torneo:',
         error,
       );
       if (cargarEquipos) {
-        setEquiposDataState([]);
         setErrorEstadisticasEquipos(
           `No se pudieron cargar las estadísticas de equipos: ${mensaje}`,
         );
       } else {
-        setJugadoresDataState([]);
         setErrorEstadisticasJugadores(
           `No se pudieron cargar las estadísticas de jugadores: ${mensaje}`,
         );
       }
     } finally {
-      if (cargarEquipos) setEquiposDatosListos(true);
+      if (solicitud === solicitudEstadisticasRef.current) {
+        if (cargarEquipos) setEquiposDatosListos(true);
+        else setCargandoJugadores(false);
+      }
     }
   }, [activeTab]);
 
-  useEffect(() => {
-    void Promise.resolve().then(cargarDatosSupabase);
-  }, [cargarDatosSupabase]);
+  useFocusEffect(
+    useCallback(() => {
+      void cargarDatosSupabase();
+      return () => {
+        solicitudEstadisticasRef.current += 1;
+      };
+    }, [cargarDatosSupabase]),
+  );
 
   const categoriasEstadisticasJugador = [
     ...CATEGORIAS_TOP_JUGADORES.map((categoria) => ({
@@ -373,10 +216,16 @@ export default function EstadisticasScreen() {
         return 'goles_encajados';
       case 'equipo_vallas_invictas':
         return 'vallas_invictas';
-      case 'equipo_disparos':
-        return 'disparos';
-      case 'equipo_disparos_porteria':
-        return 'disparos_porteria';
+      case 'equipo_remates':
+        return 'remates';
+      case 'equipo_remates_a_puerta':
+        return 'remates_a_puerta';
+      case 'equipo_tiros_esquina':
+        return 'tiros_esquina';
+      case 'equipo_faltas':
+        return 'faltas';
+      case 'equipo_fueras_de_juego':
+        return 'fueras_de_juego';
       case 'equipo_tarjetas_amarillas':
         return 'tarjetas_amarillas';
       case 'equipo_tarjetas_rojas':
@@ -399,11 +248,19 @@ export default function EstadisticasScreen() {
         return [...equipos].sort(
           (a, b) => b.vallas_invictas - a.vallas_invictas,
         );
-      case 'equipo_disparos':
-        return [...equipos].sort((a, b) => b.disparos - a.disparos);
-      case 'equipo_disparos_porteria':
+      case 'equipo_remates':
+        return [...equipos].sort((a, b) => b.remates - a.remates);
+      case 'equipo_remates_a_puerta':
         return [...equipos].sort(
-          (a, b) => b.disparos_porteria - a.disparos_porteria,
+          (a, b) => b.remates_a_puerta - a.remates_a_puerta,
+        );
+      case 'equipo_tiros_esquina':
+        return [...equipos].sort((a, b) => b.tiros_esquina - a.tiros_esquina);
+      case 'equipo_faltas':
+        return [...equipos].sort((a, b) => b.faltas - a.faltas);
+      case 'equipo_fueras_de_juego':
+        return [...equipos].sort(
+          (a, b) => b.fueras_de_juego - a.fueras_de_juego,
         );
       case 'equipo_tarjetas_amarillas':
         return [...equipos].sort(
@@ -419,8 +276,11 @@ export default function EstadisticasScreen() {
   };
 
   const categoriasConMetricaPositiva = new Set([
-    'equipo_disparos',
-    'equipo_disparos_porteria',
+    'equipo_remates',
+    'equipo_remates_a_puerta',
+    'equipo_tiros_esquina',
+    'equipo_faltas',
+    'equipo_fueras_de_juego',
     'equipo_tarjetas_amarillas',
     'equipo_tarjetas_rojas',
   ]);
@@ -851,6 +711,10 @@ export default function EstadisticasScreen() {
                         Cargando estadísticas de equipos...
                       </Text>
                     </View>
+                  ) : equiposDataState.length === 0 ? (
+                    <Text style={styles.emptyMetricText}>
+                      No hay estadísticas de equipos para este torneo.
+                    </Text>
                   ) : (
                     categoriasEstadisticasEquipo.map((cat) => {
                     const campoMetrica = obtenerCampoMetricaEquipo(cat.id);
@@ -1044,10 +908,30 @@ export default function EstadisticasScreen() {
                     useDesktopGrid && styles.goleadoresGrid,
                   ]}
                 >
-                  {errorEstadisticasJugadores &&
+                  {cargandoJugadores ? (
+                    <View>
+                      <ActivityIndicator size="large" color="#22c55e" />
+                      <Text style={styles.emptyMetricText}>
+                        Cargando estadísticas de jugadores...
+                      </Text>
+                    </View>
+                  ) : errorEstadisticasJugadores &&
                   jugadoresDataState.length === 0 ? (
-                    <Text style={styles.playerStatsError}>
-                      {errorEstadisticasJugadores}
+                    <View>
+                      <Text style={styles.playerStatsError}>
+                        {errorEstadisticasJugadores}
+                      </Text>
+                      <TouchableOpacity
+                        style={styles.verTodosButton}
+                        activeOpacity={0.7}
+                        onPress={() => void cargarDatosSupabase()}
+                      >
+                        <Text style={styles.verTodosText}>REINTENTAR</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : jugadoresDataState.length === 0 ? (
+                    <Text style={styles.emptyMetricText}>
+                      No hay estadísticas de jugadores para este torneo.
                     </Text>
                   ) : (
                     <>
