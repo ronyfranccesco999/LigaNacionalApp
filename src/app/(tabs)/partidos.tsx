@@ -165,11 +165,24 @@ interface FechaPartidoLocal {
 
 interface EventoTimelinePartido {
   id: string | number;
-  minuto: number;
+  minuto: number | null;
   minutoAdicional?: number | null;
   titulo: string;
   descripcion?: string | null;
 }
+
+const normalizarIdDetalle = (id: unknown): number | null => {
+  if (id === null || id === undefined || id === '') return null;
+  const numero = Number(id);
+  return Number.isInteger(numero) ? numero : null;
+};
+
+const normalizarLadoDetalle = (lado: unknown): 'LOCAL' | 'VISITANTE' | null => {
+  const normalizado = String(lado ?? '').trim().toUpperCase();
+  return normalizado === 'LOCAL' || normalizado === 'VISITANTE'
+    ? normalizado
+    : null;
+};
 
 const ZONA_HORARIA_HONDURAS = 'America/Tegucigalpa';
 const formatoPartesFechaHonduras = new Intl.DateTimeFormat('en-CA', {
@@ -1130,17 +1143,33 @@ export default function PartidosScreen() {
     partidosTorneoData,
   );
   const partidoDetalle = partidosTorneoData.find(
-    (partido) => partido.id === partidoDetalleId,
+    (partido) =>
+      normalizarIdDetalle(partido.id) ===
+      normalizarIdDetalle(partidoDetalleId),
   ) ?? null;
+  const equipoLocalIdDetalle = normalizarIdDetalle(
+    partidoDetalle?.equipo_local_id,
+  );
+  const equipoVisitanteIdDetalle = normalizarIdDetalle(
+    partidoDetalle?.equipo_visitante_id,
+  );
   const estadisticasLocalesDetalle =
     detallePartidoCargado?.estadisticasEquipos.find(
-      (estadistica) =>
-        estadistica.equipo_id === partidoDetalle?.equipo_local_id,
+      (estadistica) => {
+        const equipoId = normalizarIdDetalle(estadistica.equipo_id);
+        return equipoId !== null
+          ? equipoId === equipoLocalIdDetalle
+          : normalizarLadoDetalle(estadistica.lado) === 'LOCAL';
+      },
     ) ?? null;
   const estadisticasVisitantesDetalle =
     detallePartidoCargado?.estadisticasEquipos.find(
-      (estadistica) =>
-        estadistica.equipo_id === partidoDetalle?.equipo_visitante_id,
+      (estadistica) => {
+        const equipoId = normalizarIdDetalle(estadistica.equipo_id);
+        return equipoId !== null
+          ? equipoId === equipoVisitanteIdDetalle
+          : normalizarLadoDetalle(estadistica.lado) === 'VISITANTE';
+      },
     ) ?? null;
   const goleadoresPartidoDetalle = estadisticasJugadoresDetalle.filter(
     (jugador) => jugador.goles > 0,
@@ -1159,10 +1188,19 @@ export default function PartidosScreen() {
   const etiquetaEstadoPartidoDetalle = partidoDetalleFinalizado
     ? 'FINAL'
     : estadoPartidoDetalle || 'PROGRAMADO';
+  const errorEventosDetalle =
+    errorDetallePartido ?? detallePartidoCargado?.errores.eventos ?? null;
+  const errorAlineacionesDetalle =
+    errorDetallePartido ?? detallePartidoCargado?.errores.alineaciones ?? null;
+  const errorEstadisticasEquiposDetalle =
+    errorDetallePartido ??
+    detallePartidoCargado?.errores.estadisticasEquipos ??
+    null;
+  const errorNombresJugadoresDetalle =
+    detallePartidoCargado?.errores.nombresJugadores ?? null;
   const eventosPartidoDetalle: EventoTimelinePartido[] = (
     detallePartidoCargado?.eventos ?? []
-  ).flatMap((evento) => {
-    if (evento.minuto === null) return [];
+  ).map((evento) => {
     const descripcion = [
       evento.jugadorNombre,
       evento.descripcion &&
@@ -1172,13 +1210,13 @@ export default function PartidosScreen() {
     ]
       .filter((parte): parte is string => Boolean(parte))
       .join(' · ');
-    return [{
+    return {
       id: evento.id,
       minuto: evento.minuto,
       minutoAdicional: evento.minutoAdicional,
       titulo: evento.tipo ?? 'EVENTO',
       descripcion: descripcion || null,
-    }];
+    };
   });
 
   const renderSerieBracket = (serie: SerieBracket, esFinal = false) => (
@@ -1859,12 +1897,18 @@ export default function PartidosScreen() {
                   </Text>
                   {cargandoDetallePartido ? (
                     <ActivityIndicator size="small" color="#60a5fa" />
-                  ) : errorDetallePartido ? (
+                  ) : errorEventosDetalle ? (
                     <Text style={styles.matchDetailEmptyText}>
-                      {errorDetallePartido}
+                      {errorEventosDetalle}
                     </Text>
                   ) : null}
-                  {!cargandoDetallePartido && !errorDetallePartido && (
+                  {!cargandoDetallePartido && !errorEventosDetalle && (
+                  <>
+                  {errorNombresJugadoresDetalle ? (
+                    <Text style={styles.matchDetailEmptyText}>
+                      No se pudieron resolver todos los nombres oficiales: {errorNombresJugadoresDetalle}
+                    </Text>
+                  ) : null}
                   <View style={styles.matchTimeline}>
                     <View style={styles.matchTimelineTrack} />
                     {!partidoDetalleProgramado && (
@@ -1896,11 +1940,11 @@ export default function PartidosScreen() {
                       >
                         <View style={styles.matchTimelineMinuteCircle}>
                           <Text style={styles.matchTimelineMinuteText}>
-                            {evento.minuto}
-                            {evento.minutoAdicional
+                            {evento.minuto ?? '—'}
+                            {evento.minuto !== null && evento.minutoAdicional
                               ? `+${evento.minutoAdicional}`
                               : ''}
-                            &apos;
+                            {evento.minuto === null ? '' : "'"}
                           </Text>
                         </View>
                         <View style={styles.matchTimelineEventCopy}>
@@ -1955,30 +1999,48 @@ export default function PartidosScreen() {
                       </View>
                     )}
                   </View>
+                  </>
                   )}
                 </View>
               ) : (
                 <View style={styles.matchDetailPanel}>
                   {cargandoDetallePartido ? (
                     <ActivityIndicator size="small" color="#60a5fa" />
-                  ) : errorDetallePartido ? (
+                  ) : pestanaDetallePartido === 'alineaciones' &&
+                    errorAlineacionesDetalle ? (
                     <Text style={styles.matchDetailEmptyText}>
-                      {errorDetallePartido}
+                      {errorAlineacionesDetalle}
                     </Text>
                   ) : pestanaDetallePartido === 'alineaciones' ? (
                     <>
                       <Text style={styles.matchDetailSectionTitle}>
                         ALINEACIONES
                       </Text>
+                      {errorNombresJugadoresDetalle ? (
+                        <Text style={styles.matchDetailEmptyText}>
+                          No se pudieron resolver todos los nombres oficiales:
+                          {' '}{errorNombresJugadoresDetalle}
+                        </Text>
+                      ) : null}
                       {[{
                         id: partidoDetalle.equipo_local_id,
+                        lado: 'LOCAL',
                         nombre: partidoDetalle.local?.nombre ?? 'Local',
                       }, {
                         id: partidoDetalle.equipo_visitante_id,
+                        lado: 'VISITANTE',
                         nombre: partidoDetalle.visitante?.nombre ?? 'Visitante',
                       }].map((equipo) => {
                         const jugadores = (detallePartidoCargado?.alineaciones ?? [])
-                          .filter((alineacion) => alineacion.equipo_id === equipo.id);
+                          .filter((alineacion) => {
+                            const equipoId = normalizarIdDetalle(
+                              alineacion.equipo_id,
+                            );
+                            return equipoId !== null
+                              ? equipoId === normalizarIdDetalle(equipo.id)
+                              : normalizarLadoDetalle(alineacion.lado) ===
+                                  equipo.lado;
+                          });
                         return (
                           <View
                             key={equipo.id}
@@ -2047,6 +2109,11 @@ export default function PartidosScreen() {
                         ))}
                       </View>
                       {pestanaEstadisticasDetalle === 'equipos' ? (
+                        errorEstadisticasEquiposDetalle ? (
+                          <Text style={styles.matchDetailEmptyText}>
+                            {errorEstadisticasEquiposDetalle}
+                          </Text>
+                        ) : (
                         <>
                           {[{
                             nombre: partidoDetalle.local?.nombre ?? 'Local',
@@ -2095,6 +2162,7 @@ export default function PartidosScreen() {
                             </View>
                           ))}
                         </>
+                        )
                       ) : errorEstadisticasJugadoresDetalle ? (
                         <Text style={styles.matchDetailEmptyText}>
                           {errorEstadisticasJugadoresDetalle}

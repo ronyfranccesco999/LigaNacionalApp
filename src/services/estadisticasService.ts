@@ -42,6 +42,11 @@ const leerId = (valor: unknown): number | null => {
 const obtenerRelacion = <T,>(relacion: T | T[] | null): T | null =>
   Array.isArray(relacion) ? relacion[0] ?? null : relacion;
 
+const leerLadoPartido = (valor: unknown): 'LOCAL' | 'VISITANTE' | null => {
+  const lado = leerTexto(valor)?.toUpperCase();
+  return lado === 'LOCAL' || lado === 'VISITANTE' ? lado : null;
+};
+
 interface FilaEstadisticaEquipoVista {
   torneo_id: number;
   equipo_id: number;
@@ -159,6 +164,7 @@ export interface EstadisticaPartidoEquipo {
   id: number | null;
   partido_id: number;
   equipo_id: number | null;
+  lado: 'LOCAL' | 'VISITANTE' | null;
   posesion: number | null;
   remates: number | null;
   remates_a_puerta: number | null;
@@ -173,6 +179,7 @@ export interface AlineacionPartido {
   id: number | string;
   partido_id: number;
   equipo_id: number | null;
+  lado: 'LOCAL' | 'VISITANTE' | null;
   jugador_id: number | null;
   nombre: string;
   dorsal: number | string | null;
@@ -184,6 +191,7 @@ export interface EventoPartido {
   id: number | string;
   partido_id: number;
   equipo_id: number | null;
+  lado: 'LOCAL' | 'VISITANTE' | null;
   jugador_id: number | null;
   jugadorNombre: string | null;
   minuto: number | null;
@@ -193,9 +201,11 @@ export interface EventoPartido {
 }
 
 export interface DetallePartido {
-  partido: FilaPartidoResumen & {
-    local: FilaEquipo | FilaEquipo[] | null;
-    visitante: FilaEquipo | FilaEquipo[] | null;
+  errores: {
+    estadisticasEquipos: string | null;
+    alineaciones: string | null;
+    eventos: string | null;
+    nombresJugadores: string | null;
   };
   estadisticasEquipos: EstadisticaPartidoEquipo[];
   alineaciones: AlineacionPartido[];
@@ -633,63 +643,79 @@ export const getEstadisticasTorneo = async (
 };
 
 export const getDetallePartido = async (
-  partidoId: number,
+  partidoId: number | string,
 ): Promise<DetallePartido> => {
-  const [partidoResult, estadisticasResult, alineacionesResult, eventosResult] =
-    await Promise.all([
-      supabase
-        .from('partidos')
-        .select(`
-          id,
-          jornada_id,
-          fecha_partido,
-          equipo_local_id,
-          equipo_visitante_id,
-          goles_local,
-          goles_visitante,
-          estado,
-          jornadas!inner(numero_jornada),
-          local:equipos!equipo_local_id(id, nombre, escudo_url),
-          visitante:equipos!equipo_visitante_id(id, nombre, escudo_url)
-        `)
-        .eq('id', partidoId)
-        .maybeSingle(),
+  const idPartido = Number(partidoId);
+  if (!Number.isInteger(idPartido) || idPartido <= 0) {
+    throw new Error(`El ID de partido no es válido: ${String(partidoId)}.`);
+  }
+
+  const [estadisticasSettled, alineacionesSettled, eventosSettled] =
+    await Promise.allSettled([
       supabase
         .from('estadisticas_partido_equipo')
         .select('*')
-        .eq('partido_id', partidoId),
+        .eq('partido_id', idPartido),
       supabase
         .from('alineaciones_partido')
         .select('*')
-        .eq('partido_id', partidoId),
+        .eq('partido_id', idPartido),
       supabase
         .from('eventos_partido')
         .select('*')
-        .eq('partido_id', partidoId)
-        .order('minuto', { ascending: true }),
+        .eq('partido_id', idPartido),
     ]);
+  const convertirResultadoConsulta = <T,>(
+    resultado: PromiseSettledResult<{
+      data: T | null;
+      error: { message: string } | null;
+    }>,
+  ) => {
+    if (resultado.status === 'fulfilled') return resultado.value;
+    return {
+      data: null,
+      error: {
+        message:
+          resultado.reason instanceof Error
+            ? resultado.reason.message
+            : String(resultado.reason),
+      },
+    };
+  };
+  const estadisticasResult = convertirResultadoConsulta(estadisticasSettled);
+  const alineacionesResult = convertirResultadoConsulta(alineacionesSettled);
+  const eventosResult = convertirResultadoConsulta(eventosSettled);
 
-  if (partidoResult.error) {
-    throw new Error(`No se pudo cargar el partido: ${partidoResult.error.message}`);
-  }
-  if (!partidoResult.data) {
-    throw new Error(`No se encontró el partido ${partidoId}.`);
-  }
-  if (estadisticasResult.error) {
-    throw new Error(
-      `No se pudieron cargar las estadísticas del partido: ${estadisticasResult.error.message}`,
-    );
-  }
-  if (alineacionesResult.error) {
-    throw new Error(
-      `No se pudieron cargar las alineaciones: ${alineacionesResult.error.message}`,
-    );
-  }
-  if (eventosResult.error) {
-    throw new Error(
-      `No se pudieron cargar las jugadas: ${eventosResult.error.message}`,
-    );
-  }
+  const diagnosticarConsulta = (
+    tabla: string,
+    data: unknown[] | null,
+    error: { message: string } | null,
+  ) => {
+    if (!__DEV__) return;
+    console.info(`[estadisticasService] ${tabla}`, {
+      partidoId: idPartido,
+      partidoIdOriginal: partidoId,
+      partidoIdTipo: typeof partidoId,
+      error,
+      count: data?.length ?? 0,
+      primerasFilas: data?.slice(0, 3) ?? [],
+    });
+  };
+  diagnosticarConsulta(
+    'estadisticas_partido_equipo',
+    estadisticasResult.data,
+    estadisticasResult.error,
+  );
+  diagnosticarConsulta(
+    'alineaciones_partido',
+    alineacionesResult.data,
+    alineacionesResult.error,
+  );
+  diagnosticarConsulta(
+    'eventos_partido',
+    eventosResult.data,
+    eventosResult.error,
+  );
 
   const alineacionesRaw = (alineacionesResult.data ?? []) as Record<
     string,
@@ -701,19 +727,38 @@ export const getDetallePartido = async (
       .map((fila) => leerId(fila.jugador_id))
       .filter((id): id is number => id !== null),
   )];
-  const jugadoresResult = jugadorIds.length
-    ? await supabase
+  let jugadoresData: Record<string, unknown>[] = [];
+  let errorNombresJugadores: string | null = null;
+  if (jugadorIds.length > 0) {
+    try {
+      const { data, error } = await supabase
         .from('jugadores')
         .select('id, nombre, dorsal, posicion, foto_url')
-        .in('id', jugadorIds)
-    : { data: [], error: null };
-  if (jugadoresResult.error) {
-    throw new Error(
-      `No se pudieron cargar los nombres oficiales de jugadores: ${jugadoresResult.error.message}`,
-    );
+        .in('id', jugadorIds);
+      if (error) {
+        errorNombresJugadores = error.message;
+        if (__DEV__) {
+          console.warn(
+            '[estadisticasService] No se pudieron resolver nombres oficiales:',
+            error,
+          );
+        }
+      } else {
+        jugadoresData = (data ?? []) as Record<string, unknown>[];
+      }
+    } catch (error) {
+      errorNombresJugadores =
+        error instanceof Error ? error.message : String(error);
+      if (__DEV__) {
+        console.warn(
+          '[estadisticasService] Falló la consulta de nombres oficiales:',
+          error,
+        );
+      }
+    }
   }
   const jugadoresPorId = new Map<number, Record<string, unknown>>(
-    ((jugadoresResult.data ?? []) as Record<string, unknown>[]).map(
+    jugadoresData.map(
       (jugador) => [leerNumero(jugador.id), jugador],
     ),
   );
@@ -722,8 +767,9 @@ export const getDetallePartido = async (
     (estadisticasResult.data ?? []) as Record<string, unknown>[]
   ).map((fila): EstadisticaPartidoEquipo => ({
     id: leerId(fila.id),
-    partido_id: leerNumero(fila.partido_id),
+    partido_id: leerNumero(fila.partido_id ?? idPartido),
     equipo_id: leerId(fila.equipo_id),
+    lado: leerLadoPartido(fila.lado),
     posesion: leerNumeroOpcional(fila.posesion),
     remates: leerNumeroOpcional(fila.remates ?? fila.disparos),
     remates_a_puerta: leerNumeroOpcional(
@@ -742,8 +788,9 @@ export const getDetallePartido = async (
     const jugador = jugadorId === null ? undefined : jugadoresPorId.get(jugadorId);
     return {
       id: (leerId(fila.id) ?? `${partidoId}-${jugadorId ?? 'jugador'}`),
-      partido_id: partidoId,
+      partido_id: idPartido,
       equipo_id: leerId(fila.equipo_id),
+      lado: leerLadoPartido(fila.lado),
       jugador_id: jugadorId,
       nombre:
         leerTexto(jugador?.nombre) ??
@@ -751,8 +798,11 @@ export const getDetallePartido = async (
         leerTexto(fila.jugador_nombre) ??
         'Jugador sin nombre',
       dorsal:
+        leerNumeroOpcional(jugador?.dorsal) ??
         leerTexto(jugador?.dorsal) ??
+        leerNumeroOpcional(fila.dorsal) ??
         leerTexto(fila.dorsal) ??
+        leerNumeroOpcional(fila.numero_camisa) ??
         leerTexto(fila.numero_camisa),
       posicion:
         leerTexto(jugador?.posicion) ??
@@ -762,33 +812,50 @@ export const getDetallePartido = async (
         typeof fila.titular === 'boolean' ? fila.titular : null,
     };
   });
-  const eventos = eventosRaw.map((fila): EventoPartido => {
-    const jugadorId = leerId(fila.jugador_id);
-    const jugador = jugadorId === null ? undefined : jugadoresPorId.get(jugadorId);
-    return {
-      id: leerId(fila.id) ?? `${partidoId}-${String(fila.minuto ?? 'evento')}`,
-      partido_id: partidoId,
-      equipo_id: leerId(fila.equipo_id),
-      jugador_id: jugadorId,
-      jugadorNombre:
-        leerTexto(jugador?.nombre) ??
-        leerTexto(fila.jugador_nombre) ??
-        leerTexto(fila.nombre_jugador),
-      minuto: leerNumeroOpcional(fila.minuto),
-      minutoAdicional: leerNumeroOpcional(
-        fila.minuto_adicional ?? fila.minuto_extra,
-      ),
-      tipo: leerTexto(fila.tipo_evento) ?? leerTexto(fila.tipo),
-      descripcion:
-        leerTexto(fila.descripcion) ??
-        leerTexto(fila.detalle) ??
-        leerTexto(fila.tipo_evento) ??
-        leerTexto(fila.tipo),
-    };
-  });
+  const eventos = eventosRaw
+    .map((fila): EventoPartido => {
+      const jugadorId = leerId(fila.jugador_id);
+      const jugador =
+        jugadorId === null ? undefined : jugadoresPorId.get(jugadorId);
+      return {
+        id:
+          leerId(fila.id) ??
+          `${partidoId}-${String(fila.minuto ?? 'evento')}`,
+        partido_id: idPartido,
+        equipo_id: leerId(fila.equipo_id),
+        lado: leerLadoPartido(fila.lado),
+        jugador_id: jugadorId,
+        jugadorNombre:
+          leerTexto(jugador?.nombre) ??
+          leerTexto(fila.jugador_nombre) ??
+          leerTexto(fila.nombre_jugador),
+        minuto: leerNumeroOpcional(
+          fila.minuto ?? fila.minuto_partido ?? fila.minuto_juego,
+        ),
+        minutoAdicional: leerNumeroOpcional(
+          fila.minuto_adicional ?? fila.minuto_extra,
+        ),
+        tipo: leerTexto(fila.tipo_evento) ?? leerTexto(fila.tipo),
+        descripcion:
+          leerTexto(fila.descripcion) ??
+          leerTexto(fila.detalle) ??
+          leerTexto(fila.tipo_evento) ??
+          leerTexto(fila.tipo),
+      };
+    })
+    .sort(
+      (a, b) =>
+        (a.minuto ?? Number.MAX_SAFE_INTEGER) -
+        (b.minuto ?? Number.MAX_SAFE_INTEGER),
+    );
 
   return {
-    partido: partidoResult.data as DetallePartido['partido'],
+    errores: {
+      estadisticasEquipos: estadisticasResult.error?.message ?? null,
+      alineaciones: alineacionesResult.error?.message ?? null,
+      eventos: eventosResult.error?.message ?? null,
+      nombresJugadores: errorNombresJugadores,
+    },
     estadisticasEquipos,
     alineaciones,
     eventos,
