@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Modal,
   PixelRatio,
   Platform,
   ScrollView,
@@ -72,7 +73,7 @@ interface TablaPosicionesRow {
 }
 
 interface PartidoCalendario {
-  id: string | number;
+  id: number;
   localAbre: string;
   localEscudo: string;
   localGoles: string | number;
@@ -154,6 +155,14 @@ interface ResultadoJornada {
 interface FechaPartidoLocal {
   clave: string;
   encabezado: string;
+}
+
+interface EventoTimelinePartido {
+  id: string | number;
+  minuto: number;
+  minutoAdicional?: number | null;
+  titulo: string;
+  descripcion?: string | null;
 }
 
 const ZONA_HORARIA_HONDURAS = 'America/Tegucigalpa';
@@ -888,6 +897,10 @@ export default function PartidosScreen() {
   const [activeTab, setActiveTab] = useState<'calendario' | 'posiciones' | 'bracket'>(
     rawInitialTab === 'POSICIONES' ? 'posiciones' : 'calendario',
   );
+  const [partidoDetalleId, setPartidoDetalleId] = useState<number | null>(null);
+  const [pestanaDetallePartido, setPestanaDetallePartido] = useState<
+    'jugadas' | 'alineaciones' | 'estadisticas'
+  >('jugadas');
   const [bracketSubTab, setBracketSubTab] = useState<'repechaje' | 'semifinales' | 'final'>('repechaje');
   const faseInicialBracketAjustada = useRef(false);
   const faseBracketSeleccionadaManualmente = useRef(false);
@@ -1052,6 +1065,24 @@ export default function PartidosScreen() {
     tablaPosicionesData,
     partidosTorneoData,
   );
+  const partidoDetalle = partidosTorneoData.find(
+    (partido) => partido.id === partidoDetalleId,
+  ) ?? null;
+  const estadoPartidoDetalle = normalizarEtiqueta(partidoDetalle?.estado);
+  const partidoDetalleFinalizado = [
+    'FINALIZADO',
+    'FINALIZADA',
+    'FINISHED',
+    'FT',
+  ].includes(estadoPartidoDetalle);
+  const partidoDetalleProgramado =
+    estadoPartidoDetalle === 'PROGRAMADO' ||
+    estadoPartidoDetalle === 'PENDIENTE' ||
+    !estadoPartidoDetalle;
+  const etiquetaEstadoPartidoDetalle = partidoDetalleFinalizado
+    ? 'FINAL'
+    : estadoPartidoDetalle || 'PROGRAMADO';
+  const eventosPartidoDetalle: EventoTimelinePartido[] = [];
 
   const renderSerieBracket = (serie: SerieBracket, esFinal = false) => (
     <View
@@ -1238,7 +1269,17 @@ export default function PartidosScreen() {
                         <Text style={styles.diaHeaderText}>{grupoDia.dia}</Text>
                       </View>
                       {grupoDia.partidos.map((partido) => (
-                        <View key={partido.id} style={styles.partidoCard}>
+                        <TouchableOpacity
+                          key={partido.id}
+                          style={styles.partidoCard}
+                          activeOpacity={0.75}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Ver detalle de ${partido.localAbre} contra ${partido.visitanteAbre}`}
+                          onPress={() => {
+                            setPestanaDetallePartido('jugadas');
+                            setPartidoDetalleId(partido.id);
+                          }}
+                        >
                           <View style={styles.equipoContainerLeft}>
                             <Text
                               style={[
@@ -1311,7 +1352,7 @@ export default function PartidosScreen() {
                               {partido.visitanteAbre}
                             </Text>
                           </View>
-                        </View>
+                        </TouchableOpacity>
                       ))}
                     </View>
                   ))
@@ -1550,6 +1591,276 @@ export default function PartidosScreen() {
 
         </View>
       </ScrollView>
+
+      <Modal
+        animationType="slide"
+        backdropColor="#031336"
+        onRequestClose={() => setPartidoDetalleId(null)}
+        presentationStyle="fullScreen"
+        visible={partidoDetalleId !== null}
+      >
+        {partidoDetalle && (
+          <SafeAreaView
+            style={styles.matchDetailScreen}
+            edges={['top', 'left', 'right']}
+          >
+            <StatusBar style="light" />
+            <View style={styles.matchDetailTopBar}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Volver al calendario"
+                onPress={() => setPartidoDetalleId(null)}
+                style={styles.matchDetailBackButton}
+              >
+                <Ionicons name="chevron-back" size={22} color="#ffffff" />
+                <Text style={styles.matchDetailBackText}>Volver</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              contentContainerStyle={styles.matchDetailContent}
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={styles.matchDetailScoreboard}>
+                <View style={styles.matchDetailMainRow}>
+                  <View style={styles.matchDetailTeam}>
+                    <Image
+                      source={{
+                        uri: partidoDetalle.local?.escudo_url || LOGO_LIGA_URL,
+                      }}
+                      style={styles.matchDetailTeamLogo}
+                      resizeMode="contain"
+                    />
+                    <Text style={styles.matchDetailTeamCode} numberOfLines={1}>
+                      {obtenerSiglasEquipo(
+                        partidoDetalle.equipo_local_id,
+                        partidoDetalle.local?.nombre,
+                      ) || 'LOC'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.matchDetailScore}>
+                    <View style={styles.matchDetailScoreRow}>
+                      <Text style={styles.matchDetailScoreText}>
+                        {partidoDetalleProgramado
+                          ? '--'
+                          : partidoDetalle.goles_local ?? '--'}
+                      </Text>
+                      <Text style={styles.matchDetailScoreDivider}>-</Text>
+                      <Text style={styles.matchDetailScoreText}>
+                        {partidoDetalleProgramado
+                          ? '--'
+                          : partidoDetalle.goles_visitante ?? '--'}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.matchDetailStatusBadge,
+                        partidoDetalleFinalizado &&
+                          styles.matchDetailStatusFinal,
+                        estadoPartidoDetalle === 'EN JUEGO' &&
+                          styles.matchDetailStatusLive,
+                      ]}
+                    >
+                      <Text style={styles.matchDetailStatusText}>
+                        {etiquetaEstadoPartidoDetalle}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.matchDetailTeam}>
+                    <Image
+                      source={{
+                        uri:
+                          partidoDetalle.visitante?.escudo_url ||
+                          LOGO_LIGA_URL,
+                      }}
+                      style={styles.matchDetailTeamLogo}
+                      resizeMode="contain"
+                    />
+                    <Text style={styles.matchDetailTeamCode} numberOfLines={1}>
+                      {obtenerSiglasEquipo(
+                        partidoDetalle.equipo_visitante_id,
+                        partidoDetalle.visitante?.nombre,
+                      ) || 'VIS'}
+                    </Text>
+                  </View>
+                </View>
+
+                <Text style={styles.matchDetailDate}>
+                  {obtenerFechaPartidoLocal(partidoDetalle.fecha_partido)
+                    ?.encabezado ??
+                    `Jornada ${partidoDetalle.jornadas.numero_jornada}`}
+                  {obtenerHoraPartidoHonduras(partidoDetalle.fecha_partido)
+                    ? ` · ${obtenerHoraPartidoHonduras(partidoDetalle.fecha_partido)}`
+                    : ''}
+                </Text>
+              </View>
+
+              <View style={styles.matchDetailScorers}>
+                <Text style={styles.matchDetailSectionTitle}>GOLEADORES</Text>
+                <Text style={styles.matchDetailEmptyText}>
+                  Los goleadores aparecerán aquí cuando estén disponibles los
+                  eventos del partido.
+                </Text>
+              </View>
+
+              <View style={styles.matchDetailTabs}>
+                {([
+                  ['jugadas', 'JUGADAS'],
+                  ['alineaciones', 'ALINEACIONES'],
+                  ['estadisticas', 'ESTADÍSTICAS'],
+                ] as const).map(([tab, label]) => (
+                  <TouchableOpacity
+                    key={tab}
+                    accessibilityRole="tab"
+                    accessibilityState={{
+                      selected: pestanaDetallePartido === tab,
+                    }}
+                    onPress={() => setPestanaDetallePartido(tab)}
+                    style={[
+                      styles.matchDetailTab,
+                      pestanaDetallePartido === tab &&
+                        styles.matchDetailTabActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.matchDetailTabText,
+                        pestanaDetallePartido === tab &&
+                          styles.matchDetailTabTextActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {pestanaDetallePartido === 'jugadas' ? (
+                <View style={styles.matchDetailPanel}>
+                  <Text style={styles.matchDetailSectionTitle}>
+                    LÍNEA DE TIEMPO
+                  </Text>
+                  <View style={styles.matchTimeline}>
+                    <View style={styles.matchTimelineTrack} />
+                    {!partidoDetalleProgramado && (
+                      <View style={styles.matchTimelineEvent}>
+                        <View style={styles.matchTimelineMilestone}>
+                          <Ionicons
+                            name="football-outline"
+                            size={15}
+                            color="#93c5fd"
+                          />
+                        </View>
+                        <View style={styles.matchTimelineEventCopy}>
+                          <Text style={styles.matchTimelineEventTitle}>
+                            INICIO DE JUEGO
+                          </Text>
+                          <Text style={styles.matchTimelineEventDescription}>
+                            {obtenerHoraPartidoHonduras(
+                              partidoDetalle.fecha_partido,
+                            ) ?? 'Partido iniciado'}
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+
+                    {eventosPartidoDetalle.map((evento) => (
+                      <View
+                        key={evento.id}
+                        style={styles.matchTimelineEvent}
+                      >
+                        <View style={styles.matchTimelineMinuteCircle}>
+                          <Text style={styles.matchTimelineMinuteText}>
+                            {evento.minuto}
+                            {evento.minutoAdicional
+                              ? `+${evento.minutoAdicional}`
+                              : ''}
+                            &apos;
+                          </Text>
+                        </View>
+                        <View style={styles.matchTimelineEventCopy}>
+                          <Text style={styles.matchTimelineEventTitle}>
+                            {evento.titulo}
+                          </Text>
+                          {evento.descripcion && (
+                            <Text
+                              style={styles.matchTimelineEventDescription}
+                            >
+                              {evento.descripcion}
+                            </Text>
+                          )}
+                        </View>
+                      </View>
+                    ))}
+
+                    {eventosPartidoDetalle.length === 0 && (
+                      <View style={styles.matchTimelineEmptyEvent}>
+                        <View style={styles.matchTimelineMinuteCircle}>
+                          <Ionicons
+                            name="ellipsis-horizontal"
+                            size={15}
+                            color="#94a3b8"
+                          />
+                        </View>
+                        <Text style={styles.matchDetailEmptyText}>
+                          {partidoDetalleProgramado
+                            ? 'Las jugadas aparecerán cuando comience el partido.'
+                            : 'No hay jugadas registradas para este partido.'}
+                        </Text>
+                      </View>
+                    )}
+
+                    {partidoDetalleFinalizado && (
+                      <View style={styles.matchTimelineEvent}>
+                        <View style={styles.matchTimelineMilestone}>
+                          <Ionicons
+                            name="checkmark"
+                            size={16}
+                            color="#86efac"
+                          />
+                        </View>
+                        <View style={styles.matchTimelineEventCopy}>
+                          <Text style={styles.matchTimelineEventTitle}>
+                            FIN DE JUEGO
+                          </Text>
+                          <Text style={styles.matchTimelineEventDescription}>
+                            {etiquetaEstadoPartidoDetalle}
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.matchDetailPlaceholderPanel}>
+                  <Ionicons
+                    name={
+                      pestanaDetallePartido === 'alineaciones'
+                        ? 'people-outline'
+                        : 'stats-chart-outline'
+                    }
+                    size={30}
+                    color="#60a5fa"
+                  />
+                  <Text style={styles.matchDetailSectionTitle}>
+                    {pestanaDetallePartido === 'alineaciones'
+                      ? 'ALINEACIONES'
+                      : 'ESTADÍSTICAS'}
+                  </Text>
+                  <Text style={styles.matchDetailEmptyText}>
+                    {pestanaDetallePartido === 'alineaciones'
+                      ? 'Esta sección está lista para conectarse con las alineaciones del partido.'
+                      : 'Esta sección está lista para conectarse con las estadísticas del partido.'}
+                  </Text>
+                </View>
+              )}
+            </ScrollView>
+          </SafeAreaView>
+        )}
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1613,6 +1924,218 @@ const baseStyles = StyleSheet.create({
 
   guionText: { color: '#64748b', fontSize: 14, fontWeight: 'bold', width: 8, textAlign: 'center' },
   marcadorBox: { width: 104, flexShrink: 0, flexDirection: 'row', backgroundColor: '#162238', borderRadius: 8, borderWidth: 1, borderColor: '#23324d', paddingHorizontal: 8, paddingVertical: 8, alignItems: 'center', justifyContent: 'center', gap: 6 },
+
+  matchDetailScreen: { flex: 1, backgroundColor: '#031336' },
+  matchDetailTopBar: {
+    minHeight: 54,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  matchDetailBackButton: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    paddingRight: 12,
+  },
+  matchDetailBackText: { color: '#ffffff', fontSize: 16, fontWeight: '700' },
+  matchDetailContent: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 36,
+  },
+  matchDetailScoreboard: {
+    backgroundColor: '#0b1c3a',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#1e355e',
+    paddingHorizontal: 14,
+    paddingVertical: 22,
+    marginBottom: 14,
+  },
+  matchDetailMainRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  matchDetailTeam: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'center',
+    gap: 8,
+  },
+  matchDetailTeamLogo: { width: 56, height: 56 },
+  matchDetailTeamCode: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  matchDetailScore: {
+    width: 132,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  matchDetailScoreRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  matchDetailScoreText: {
+    color: '#ffffff',
+    fontSize: 32,
+    fontWeight: '900',
+    minWidth: 32,
+    textAlign: 'center',
+  },
+  matchDetailScoreDivider: { color: '#64748b', fontSize: 24, fontWeight: '700' },
+  matchDetailStatusBadge: {
+    backgroundColor: '#1d63dc',
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  matchDetailStatusFinal: { backgroundColor: '#14532d' },
+  matchDetailStatusLive: { backgroundColor: '#991b1b' },
+  matchDetailStatusText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  matchDetailDate: {
+    color: '#94a3b8',
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginTop: 16,
+  },
+  matchDetailScorers: {
+    backgroundColor: '#0b1c3a',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#1e355e',
+    padding: 16,
+    marginBottom: 16,
+  },
+  matchDetailSectionTitle: {
+    color: '#e2e8f0',
+    fontSize: 12,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+    marginBottom: 12,
+  },
+  matchDetailEmptyText: {
+    color: '#94a3b8',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  matchDetailTabs: {
+    flexDirection: 'row',
+    backgroundColor: '#0b1c3a',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#1e355e',
+    padding: 4,
+    marginBottom: 16,
+  },
+  matchDetailTab: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 42,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+  },
+  matchDetailTabActive: { backgroundColor: '#1D63DC' },
+  matchDetailTabText: {
+    color: '#94a3b8',
+    fontSize: 10,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  matchDetailTabTextActive: { color: '#ffffff' },
+  matchDetailPanel: {
+    backgroundColor: '#0b1c3a',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#1e355e',
+    padding: 16,
+    minHeight: 220,
+  },
+  matchTimeline: { position: 'relative', paddingVertical: 4 },
+  matchTimelineTrack: {
+    position: 'absolute',
+    left: 17,
+    top: 20,
+    bottom: 20,
+    width: 2,
+    backgroundColor: '#29446f',
+  },
+  matchTimelineEvent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 48,
+    gap: 12,
+  },
+  matchTimelineMilestone: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#3b82f6',
+    backgroundColor: '#10264a',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  matchTimelineEventCopy: { flex: 1 },
+  matchTimelineEventTitle: {
+    color: '#e2e8f0',
+    fontSize: 12,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  matchTimelineEventDescription: {
+    color: '#94a3b8',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  matchTimelineEmptyEvent: {
+    minHeight: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginVertical: 8,
+  },
+  matchTimelineMinuteCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#475569',
+    backgroundColor: '#15284a',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  matchTimelineMinuteText: {
+    color: '#e2e8f0',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  matchDetailPlaceholderPanel: {
+    minHeight: 220,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0b1c3a',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#1e355e',
+    padding: 24,
+  },
 
   posicionesWrapper: { width: '100%' },
   tablaEnVivoRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12, paddingHorizontal: 4 },
