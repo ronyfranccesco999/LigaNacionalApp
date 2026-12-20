@@ -21,7 +21,7 @@ const BASE_BUCKET_URL = 'https://fzsslrjywpwztqlflznr.supabase.co/storage/v1/obj
 
 // Palmarés oficial histórico con respaldo de URLs directas de Supabase
 const PALMARES_BASE = [
-  { nombre: 'Olimpia', titulos: 40, palabrasClave: ['olimpia'], fallbackUrl: `${BASE_BUCKET_URL}/olimpia.png` },
+  { nombre: 'Olimpia', titulos: 41, palabrasClave: ['olimpia'], fallbackUrl: `${BASE_BUCKET_URL}/olimpia.png` },
   { nombre: 'Motagua', titulos: 20, palabrasClave: ['motagua'], fallbackUrl: `${BASE_BUCKET_URL}/motagua.png` },
   { nombre: 'Real España', titulos: 12, palabrasClave: ['españa', 'espana', 'real españa', 'real espana'], fallbackUrl: `${BASE_BUCKET_URL}/real_espana.png` },
   { nombre: 'Marathón', titulos: 9, palabrasClave: ['marathon', 'marathón'], fallbackUrl: `${BASE_BUCKET_URL}/marathon.png` },
