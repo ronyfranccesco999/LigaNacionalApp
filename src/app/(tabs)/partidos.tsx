@@ -341,13 +341,17 @@ const esJornadaClasificatoria = (tipoFase: string | null | undefined) =>
 const obtenerFaseEliminatoria = (
   partido: PartidoTorneo,
 ): FaseEliminatoria | null => {
-  const etiqueta = normalizarEtiqueta(
-    `${partido.jornadas.tipo_fase ?? ''} ${partido.tipo_enfrentamiento ?? ''}`,
+  const obtenerFase = (etiqueta: string): FaseEliminatoria | null => {
+    if (etiqueta.includes('REPECHAJE')) return 'REPECHAJE';
+    if (etiqueta.includes('SEMIFINAL')) return 'SEMIFINAL';
+    if (etiqueta.includes('FINAL')) return 'FINAL';
+    return null;
+  };
+
+  return (
+    obtenerFase(normalizarEtiqueta(partido.tipo_enfrentamiento)) ??
+    obtenerFase(normalizarEtiqueta(partido.jornadas.tipo_fase))
   );
-  if (etiqueta.includes('REPECHAJE')) return 'REPECHAJE';
-  if (etiqueta.includes('SEMIFINAL')) return 'SEMIFINAL';
-  if (/\bFINAL\b/.test(etiqueta)) return 'FINAL';
-  return null;
 };
 
 const obtenerRelacion = <T,>(relacion: T | T[] | null): T | null =>
@@ -885,6 +889,8 @@ export default function PartidosScreen() {
     rawInitialTab === 'POSICIONES' ? 'posiciones' : 'calendario',
   );
   const [bracketSubTab, setBracketSubTab] = useState<'repechaje' | 'semifinales' | 'final'>('repechaje');
+  const faseInicialBracketAjustada = useRef(false);
+  const faseBracketSeleccionadaManualmente = useRef(false);
 
   const [jornadaSeleccionada, setJornadaSeleccionada] = useState<string>('JORNADA 1');
   const [opcionesJornadas, setOpcionesJornadas] = useState<string[]>(() =>
@@ -981,6 +987,41 @@ export default function PartidosScreen() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (loading || faseInicialBracketAjustada.current) return;
+
+    const faseInicial = (['FINAL', 'SEMIFINAL', 'REPECHAJE'] as const).find(
+      (fase) =>
+        partidosTorneoData.some(
+          (partido) => obtenerFaseEliminatoria(partido) === fase,
+        ),
+    );
+
+    faseInicialBracketAjustada.current = true;
+    if (!faseInicial) return;
+
+    const subTabInicial =
+      faseInicial === 'FINAL'
+        ? 'final'
+        : faseInicial === 'SEMIFINAL'
+          ? 'semifinales'
+          : 'repechaje';
+    const frame = requestAnimationFrame(() => {
+      if (!faseBracketSeleccionadaManualmente.current) {
+        setBracketSubTab(subTabInicial);
+      }
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [loading, partidosTorneoData]);
+
+  const seleccionarFaseBracket = (
+    fase: 'repechaje' | 'semifinales' | 'final',
+  ) => {
+    faseBracketSeleccionadaManualmente.current = true;
+    setBracketSubTab(fase);
+  };
 
   const seleccionarJornada = (jornada: string) => {
     setJornadaSeleccionada(jornada);
@@ -1422,7 +1463,7 @@ export default function PartidosScreen() {
                 <View style={styles.subTabContainer}>
                   <TouchableOpacity
                     style={[styles.subTabButton, bracketSubTab === 'repechaje' && styles.activeSubTabButton]}
-                    onPress={() => setBracketSubTab('repechaje')}
+                    onPress={() => seleccionarFaseBracket('repechaje')}
                     activeOpacity={0.8}
                   >
                     <Text style={[styles.subTabText, bracketSubTab === 'repechaje' && styles.activeSubTabText]}>Repechaje</Text>
@@ -1430,7 +1471,7 @@ export default function PartidosScreen() {
 
                   <TouchableOpacity
                     style={[styles.subTabButton, bracketSubTab === 'semifinales' && styles.activeSubTabButton]}
-                    onPress={() => setBracketSubTab('semifinales')}
+                    onPress={() => seleccionarFaseBracket('semifinales')}
                     activeOpacity={0.8}
                   >
                     <Text style={[styles.subTabText, bracketSubTab === 'semifinales' && styles.activeSubTabText]}>Semifinales</Text>
@@ -1438,7 +1479,7 @@ export default function PartidosScreen() {
 
                   <TouchableOpacity
                     style={[styles.subTabButton, bracketSubTab === 'final' && styles.activeSubTabButton]}
-                    onPress={() => setBracketSubTab('final')}
+                    onPress={() => seleccionarFaseBracket('final')}
                     activeOpacity={0.8}
                   >
                     <Text style={[styles.subTabText, bracketSubTab === 'final' && styles.activeSubTabText]}>Gran Final</Text>
